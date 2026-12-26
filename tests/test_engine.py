@@ -55,6 +55,14 @@ class CodeExportTests(unittest.TestCase):
         infos = enrich(files, self.a)
         self.assertTrue(any(i.binary for i in infos if i.path.name == "big.bin"))
 
+    def test_redaction_fast_path_edges(self):
+        for src in ('my_api-key.prod: "abc123"', 'x = "token"\n"secret_value" => "abc123"',
+                    "Paſſword = 'abc123'", 'TOKEN=\n"abc123"'):
+            txt, n = redact(src)
+            self.assertGreaterEqual(n, 1, src)
+            self.assertNotIn("abc123", txt)
+        self.assertEqual(redact("tokens are counted here"), ("tokens are counted here", 0))
+
     def test_redaction(self):
         txt, n = redact('PASSWORD = "SuperSecret123"\nconn="Server=a;Password=hunter2;"\nAuthorization: Bearer abcdefghijkl')
         self.assertNotIn("SuperSecret123", txt)

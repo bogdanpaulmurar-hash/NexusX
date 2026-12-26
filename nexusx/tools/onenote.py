@@ -186,6 +186,7 @@ _GUID = re.compile(r"^\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f
 _UTF16_RUN = re.compile(rb"(?:[\x09\x0a\x0d\x20-\x7e]\x00|[\xa0-\xff]\x00|[\x00-\xff][\x01-\x05\x1e\x20-\x27])"
                         rb"{6,}")
 _UTF8_RUN = re.compile(rb"(?:[\x09\x0a\x0d\x20-\x7e]|[\xc2-\xf4][\x80-\xbf]{1,3}){6,}")
+_UTF8_JUNK = re.compile("[\ue000-\uf8ff\ufffd]")
 _NOISE = {"calibri", "arial", "segoe ui", "times new roman", "cambria", "consolas", "courier new", "normal",
           "microsoft onenote", "onenote", "en-us", "de-de", "ro-ro"}
 
@@ -220,10 +221,8 @@ def extract_text(data: bytes, limit: int = 20000) -> str:
                 if _good(line):
                     found.append((m.start(), line.strip()))
     for m in _UTF8_RUN.finditer(data):
-        try:
-            s = m.group(0).decode("utf-8")
-        except UnicodeDecodeError:
-            continue
+        # binary bytes next to real text must not drop the whole run: cut there
+        s = _UTF8_JUNK.sub("\n", m.group(0).decode("utf-8", errors="replace"))
         for line in s.replace("\r", "\n").split("\n"):
             if _good(line):
                 found.append((m.start(), line.strip()))
