@@ -55,21 +55,22 @@ class LinksTab:
         ui, T = self.ui, self.T
         r1 = tk.Frame(p, bg=T["BG2"])
         r1.pack(fill="x", padx=10, pady=(8, 4))
-        ui.btn(r1, "📁 Adauga Folder", self.add_folder).pack(side="left", padx=2)
-        ui.btn(r1, "📄 Adauga Fisiere", self.add_files).pack(side="left", padx=2)
-        ui.btn(r1, "📥 Din Surse SharePoint", self.import_sources, primary=True).pack(side="left", padx=2)
-        ui.btn(r1, "🧹 Goleste fisiere", self.clear_files).pack(side="left", padx=2)
-        ui.sep_v(r1).pack(side="left", fill="y", padx=8, pady=4)
-        ui.btn(r1, "⚡ SCAN HTTP", self.scan_http, primary=True).pack(side="left", padx=2)
-        ui.btn(r1, "🌐 BROWSER VERIFY", self.browser_verify_all, primary=True).pack(side="left", padx=2)
-        ui.btn(r1, "🔑 SSO LOGIN (o data)", self.sso_login).pack(side="left", padx=2)
-        ui.btn(r1, "🔁 Re-verifica problemele", self.recheck_problems).pack(side="left", padx=2)
-        ui.btn(r1, "⏹ STOP", self.stop, danger=True).pack(side="left", padx=2)
-        ui.btn(r1, "🔄 Reset", self.reset).pack(side="left", padx=2)
-        ui.sep_v(r1).pack(side="left", fill="y", padx=8, pady=4)
-        ui.btn(r1, "Select All", self.select_all).pack(side="left", padx=2)
-        ui.btn(r1, "🗑 Sterge", self.delete_selected, danger=True).pack(side="left", padx=2)
-        ui.btn(r1, "✏ Editeaza", self.edit_selected).pack(side="left", padx=2)
+        ui.btn(r1, "📁 Adauga Folder", self.add_folder)
+        ui.btn(r1, "📄 Adauga Fisiere", self.add_files)
+        ui.btn(r1, "📥 Din Surse SharePoint", self.import_sources, primary=True)
+        ui.btn(r1, "🧹 Goleste fisiere", self.clear_files)
+        tk.Frame(r1, width=2, height=26, bg=T["SEP"])
+        ui.btn(r1, "⚡ SCAN HTTP", self.scan_http, primary=True)
+        ui.btn(r1, "🌐 BROWSER VERIFY", self.browser_verify_all, primary=True)
+        ui.btn(r1, "🔑 SSO LOGIN (o data)", self.sso_login)
+        ui.btn(r1, "🔁 Re-verifica problemele", self.recheck_problems)
+        ui.btn(r1, "⏹ STOP", self.stop, danger=True)
+        ui.btn(r1, "🔄 Reset", self.reset)
+        tk.Frame(r1, width=2, height=26, bg=T["SEP"])
+        ui.btn(r1, "Select All", self.select_all)
+        ui.btn(r1, "🗑 Sterge", self.delete_selected, danger=True)
+        ui.btn(r1, "✏ Editeaza", self.edit_selected)
+        ui.flow(r1)
 
         r2 = tk.Frame(p, bg=T["BG3"])
         r2.pack(fill="x", padx=10, pady=3, ipady=3)
@@ -86,7 +87,9 @@ class LinksTab:
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: self._save_prefs())
         ui.tooltip(cb, "msedge = Microsoft Edge cu identitatea dispozitivului (SSO mai usor in reteaua companiei)")
-        ui.label(r2, "URL direct:").pack(side="left", padx=(14, 4))
+        r2 = tk.Frame(p, bg=T["BG3"])   # second line, so nothing is cut off at normal widths
+        r2.pack(fill="x", padx=10, pady=(0, 3), ipady=3)
+        ui.label(r2, "URL direct:").pack(side="left", padx=(10, 4))
         en = ui.entry(r2, self.manual_url, width=40)
         en.pack(side="left", fill="x", expand=True, padx=4)
         en.bind("<Return>", lambda e: self.manual_probe())
@@ -109,11 +112,20 @@ class LinksTab:
         se = ui.entry(r3, self.search, width=26)
         se.pack(side="left")
         se.bind("<KeyRelease>", lambda e: self.refresh_table())
-        self.lbl_stats = tk.Label(r3, text="Total: 0", bg=T["BG2"], fg=T["TEAL"], font=("Segoe UI", 9, "bold"))
-        self.lbl_stats.pack(side="right")
+        chips = tk.Frame(p, bg=T["BG2"])
+        chips.pack(fill="x", padx=10, pady=(2, 0))
+        self.chips = {}
+        for label, group in FILTERS.items():
+            chip = tk.Label(chips, text=label, bg=T["BG3"], fg=T[STATUS_TAG_COLORS.get(group, "TEXT1")],
+                            font=("Segoe UI", 9, "bold"), padx=9, pady=3, cursor="hand2")
+            chip.bind("<Button-1>", lambda e, name=label: self.set_filter(name))
+            self.chips[label] = chip
+        ui.flow(chips)
         self.prog = tk.DoubleVar(value=0)
         ttk.Progressbar(p, variable=self.prog, maximum=100).pack(fill="x", padx=10, pady=3)
 
+        ex = tk.Frame(p, bg=T["BG2"])   # packed before the table so the export bar is never pushed out
+        ex.pack(fill="x", side="bottom", padx=10, pady=(4, 8))
         tf = tk.Frame(p, bg=T["BG2"])
         tf.pack(fill="both", expand=True, padx=6)
         self.tree = ui.tree(tf, [("file", "Fisier sursa", 160, "w"), ("location", "Locatie § Sectiune / Context", 300, "w"),
@@ -126,21 +138,20 @@ class LinksTab:
         self.tree.bind("<Delete>", lambda e: self.delete_selected())
         self.tree.bind("<Control-a>", lambda e: self.select_all())
 
-        ex = tk.Frame(p, bg=T["BG2"])
-        ex.pack(fill="x", padx=10, pady=(4, 8))
-        ui.label(ex, "Export:", fg=T["TEXT1"], font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 4))
+        ui.label(ex, "Export:", fg=T["TEXT1"], font=("Segoe UI", 9, "bold"))
         for text, ext in (("📊 Excel", ".xlsx"), ("📄 Word", ".docx"), ("📑 CSV", ".csv"), ("📝 MD", ".md"),
                           ("💾 JSON", ".json"), ("🌐 HTML", ".html")):
-            ui.btn(ex, text, lambda e=ext: self.export(e), padx=8).pack(side="left", padx=2)
-        ui.btn(ex, "⬇ Toate", self.export_all, padx=8).pack(side="left", padx=2)
-        ui.label(ex, "Destinatie:").pack(side="left", padx=(12, 4))
-        ui.entry(ex, self.app.report_dir, width=34).pack(side="left")
-        ui.btn(ex, "…", lambda: self.app.report_dir.set(filedialog.askdirectory() or self.app.report_dir.get()), padx=6).pack(side="left", padx=2)
-        ui.btn(ex, "📂", lambda: open_path(self.app.ensure_report_dir()), padx=6).pack(side="left", padx=2)
-        ui.sep_v(ex).pack(side="left", fill="y", padx=10, pady=4)
+            ui.btn(ex, text, lambda e=ext: self.export(e), padx=8)
+        ui.btn(ex, "⬇ Toate", self.export_all, padx=8)
+        ui.label(ex, "Destinatie:")
+        ui.entry(ex, self.app.report_dir, width=34)
+        ui.btn(ex, "…", lambda: self.app.report_dir.set(filedialog.askdirectory() or self.app.report_dir.get()), padx=6)
+        ui.btn(ex, "📂", lambda: open_path(self.app.ensure_report_dir()), padx=6)
+        tk.Frame(ex, width=2, height=26, bg=T["SEP"])
         self.btn_email = ui.btn(ex, "✉ TRIMITE EMAIL CU RAPORTUL", self.compose_email, primary=True, padx=16)
-        self.btn_email.pack(side="left", padx=4)
-        ui.chk(ex, "doar problemele in tabel", self.only_problems_mail, "Tabelul din email contine doar linkurile cu probleme;\nrapoartele atasate raman complete.").pack(side="left", padx=4)
+        self.btn_email
+        ui.chk(ex, "doar problemele in tabel", self.only_problems_mail, "Tabelul din email contine doar linkurile cu probleme;\nrapoartele atasate raman complete.")
+        ui.flow(ex)
 
     def _save_prefs(self) -> None:
         self.app.cfg.set("link_timeout", int(self.timeout.get()), save=False)
@@ -182,11 +193,19 @@ class LinksTab:
             self._stats_due = True
             self.app.after(250, self.update_stats)
 
+    def set_filter(self, name: str) -> None:
+        self.filter.set(name)
+        self.refresh_table()
+
     def update_stats(self) -> None:
         self._stats_due = False
         s = reporter.summarize(self.records)
-        self.lbl_stats.config(text=f"Total: {s['total']} | ✓ OK: {s['ok']} | ✗ Erori: {s['broken']} | ⚠ Auth: {s['auth']} | "
-                                   f"⬇ Download: {s['download']} | ? {s['warn']} | … {s['pending']}")
+        for label, group in FILTERS.items():
+            name = "Total" if group is None else label
+            active = self.filter.get() == label
+            self.chips[label].config(
+                text=f"{name}: {s[group or 'total']}", bg=self.T["ACCENT2"] if active else self.T["BG3"],
+                fg="#ffffff" if active else self.T[STATUS_TAG_COLORS.get(group, "TEXT1")])
         self.lbl_files.config(text=f"{len(self.files)} documente | {len(self.records)} linkuri in workspace")
 
     def add_records(self, recs: List[LinkRecord], label: str = "") -> int:

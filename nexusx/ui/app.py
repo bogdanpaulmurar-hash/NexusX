@@ -138,11 +138,12 @@ class NexusXApp(tk.Tk):
             self._hdr_img = None
         if self._hdr_img:
             tk.Label(hdr, image=self._hdr_img, bg=T["BG1"]).pack(side="left", padx=(14, 6))
-        tk.Label(hdr, text=APP_NAME, font=("Segoe UI", 17, "bold"), bg=T["BG1"], fg=T["ACCENT"]).pack(side="left", pady=10)
-        tk.Label(hdr, text=f"  Universal Code & Link eXplorer v{APP_VERSION}  ·  Code Export · Link Map · Link Checker · Web Recorder · Split & Merge · OneNote · Email",
-                 font=("Segoe UI", 9), bg=T["BG1"], fg=T["TEXT3"]).pack(side="left", pady=10)
+        # buttons are packed before the texts so a narrow window cuts the subtitle, not them
         self.ui.btn(hdr, "ℹ Info", self.show_about).pack(side="right", padx=12)
         self.ui.btn(hdr, "✉ Email rapid", self.quick_email, primary=True).pack(side="right", padx=4)
+        tk.Label(hdr, text=APP_NAME, font=("Segoe UI", 17, "bold"), bg=T["BG1"], fg=T["ACCENT"]).pack(side="left", pady=10)
+        tk.Label(hdr, text=f"  Universal Code & Link eXplorer v{APP_VERSION}  ·  Code Export · Link Map · Link Checker · Web Recorder · Split & Merge · OneNote · Email",
+                 font=("Segoe UI", 9), bg=T["BG1"], fg=T["TEXT3"], anchor="w").pack(side="left", pady=10)
 
         sb = tk.Frame(self, bg=T["BG2"], height=28)
         sb.pack(fill="x", side="bottom")

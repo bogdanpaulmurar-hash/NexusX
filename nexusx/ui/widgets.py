@@ -87,6 +87,25 @@ class UI:
                              font=("Segoe UI", 9, "bold"), relief="flat",
                              highlightbackground=T["SEP"], highlightthickness=1)
 
+    def flow(self, container, padx: int = 2, pady: int = 2) -> None:
+        """Lay out the container's children left to right, wrapping onto new lines when narrow."""
+        def relayout(_e=None):
+            width = container.winfo_width()
+            items = container.winfo_children()
+            if not items or width <= 1:
+                return
+            x = y = line = 0
+            for w in items:
+                ww, wh = w.winfo_reqwidth() + 2 * padx, w.winfo_reqheight() + 2 * pady
+                if x and x + ww > width:
+                    x, y, line = 0, y + line, 0
+                w.place(x=x + padx, y=y + pady)
+                x, line = x + ww, max(line, wh)
+            if int(container.cget("height")) != y + line:
+                container.configure(height=y + line)
+
+        container.bind("<Configure>", relayout)
+
     def sep_v(self, parent) -> tk.Frame:
         return tk.Frame(parent, width=2, bg=self.T["SEP"])
 

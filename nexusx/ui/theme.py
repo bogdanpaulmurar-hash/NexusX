@@ -40,20 +40,45 @@ def apply_styles(root, T) -> None:
         style.theme_use("clam")
     except Exception:
         pass
-    style.configure(".", background=T["BG2"], foreground=T["TEXT1"])
-    style.configure("TNotebook", background=T["BG1"], borderwidth=0, tabmargins=[2, 5, 2, 0])
-    style.configure("TNotebook.Tab", background=T["BG3"], foreground=T["TEXT2"], padding=[14, 7],
-                    font=("Segoe UI", 9, "bold"))
-    style.map("TNotebook.Tab", background=[("selected", T["ACCENT"])], foreground=[("selected", "#ffffff")])
-    style.configure("TProgressbar", troughcolor=T["BG3"], background=T["ACCENT"], thickness=8)
-    style.configure("Horizontal.TProgressbar", troughcolor=T["BG3"], background=T["ACCENT"])
+    # clam draws light 3-D bevels by default: make every border follow the theme
+    style.configure(".", background=T["BG2"], foreground=T["TEXT1"], bordercolor=T["SEP"],
+                    lightcolor=T["BG2"], darkcolor=T["BG2"], troughcolor=T["BG2"], focuscolor=T["ACCENT"])
+    style.configure("TNotebook", background=T["BG1"], borderwidth=0, tabmargins=[2, 6, 2, 0],
+                    lightcolor=T["BG1"], darkcolor=T["BG1"])
+    style.configure("TNotebook.Tab", background=T["BG1"], foreground=T["TEXT3"], padding=[11, 8], borderwidth=0,
+                    bordercolor=T["BG1"], lightcolor=T["BG1"], darkcolor=T["BG1"], font=("Segoe UI", 9, "bold"))
+    style.map("TNotebook.Tab",
+              background=[("selected", T["ACCENT"]), ("active", T["BG3"])],
+              foreground=[("selected", "#ffffff"), ("active", T["TEXT1"])],
+              lightcolor=[("selected", T["ACCENT"])], darkcolor=[("selected", T["ACCENT"])],
+              padding=[("selected", [11, 8])], expand=[("selected", [0, 0, 0, 0])])
+    for bar in ("TProgressbar", "Horizontal.TProgressbar"):
+        style.configure(bar, troughcolor=T["BG3"], background=T["ACCENT"], bordercolor=T["BG3"],
+                        lightcolor=T["ACCENT"], darkcolor=T["ACCENT"], thickness=6)
     style.configure("Treeview", background=T["BG2"], foreground=T["TEXT1"], fieldbackground=T["BG2"],
-                    rowheight=24, font=("Segoe UI", 9))
-    style.configure("Treeview.Heading", background=T["BG3"], foreground=T["ACCENT"],
-                    font=("Segoe UI", 9, "bold"), relief="flat")
+                    rowheight=26, font=("Segoe UI", 9), borderwidth=0)
+    style.configure("Treeview.Heading", background=T["BG3"], foreground=T["TEXT2"], padding=[6, 5],
+                    font=("Segoe UI", 9, "bold"), relief="flat", bordercolor=T["SEP"],
+                    lightcolor=T["BG3"], darkcolor=T["BG3"])
+    style.map("Treeview.Heading", background=[("active", T["SEP"])])
     style.map("Treeview", background=[("selected", T["ACCENT2"])], foreground=[("selected", "#ffffff")])
-    style.configure("TScrollbar", background=T["BG3"], troughcolor=T["BG2"], arrowcolor=T["TEXT3"])
+    for bar in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
+        style.configure(bar, background=T["BG3"], troughcolor=T["BG2"], arrowcolor=T["TEXT3"], relief="flat",
+                        bordercolor=T["BG2"], lightcolor=T["BG3"], darkcolor=T["BG3"], gripcount=0)
+        style.map(bar, background=[("active", T["SEP"])])
     style.configure("TCombobox", fieldbackground=T["BG3"], background=T["BG3"], foreground=T["TEXT1"],
+                    arrowcolor=T["TEXT2"], lightcolor=T["BG3"], darkcolor=T["BG3"],
                     selectbackground=T["BG3"], selectforeground=T["TEXT1"])
+    # without this, read-only boxes keep clam's light background (unreadable on dark themes)
+    style.map("TCombobox", fieldbackground=[("readonly", T["BG3"])], foreground=[("readonly", T["TEXT1"])],
+              selectbackground=[("readonly", T["BG3"])], selectforeground=[("readonly", T["TEXT1"])])
+    # classic tk widgets: no light outline around them, accent outline on the focused field
+    for cls in ("Button", "Checkbutton", "Radiobutton"):
+        root.option_add(f"*{cls}.highlightThickness", 0)
+    for cls in ("Entry", "Spinbox"):
+        root.option_add(f"*{cls}.highlightThickness", 1)
+        root.option_add(f"*{cls}.highlightBackground", T["SEP"])
+        root.option_add(f"*{cls}.highlightColor", T["ACCENT"])
+        root.option_add(f"*{cls}.borderWidth", 2)
     root.option_add("*TCombobox*Listbox.background", T["BG3"])
     root.option_add("*TCombobox*Listbox.foreground", T["TEXT1"])

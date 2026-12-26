@@ -37,14 +37,15 @@ class LinkMapTab:
                  fg=T["TEXT3"], wraplength=1300, justify="left").pack(anchor="w", padx=14)
         bar = tk.Frame(frame, bg=T["BG2"])
         bar.pack(fill="x", padx=12, pady=6)
-        ui.label(bar, "Domeniu:").pack(side="left", padx=4)
+        ui.label(bar, "Domeniu:")
         for val, lbl in (("all", "Toate perechile Export Manager"), ("selected", "Perechile selectate"), ("folder", "Folderul din Code Export")):
-            ui.radio(bar, lbl, self.scope, val).pack(side="left", padx=6)
-        ui.btn(bar, "▶ Genereaza Link Map", self.run, primary=True).pack(side="left", padx=10)
-        ui.btn(bar, "🔗 URL-uri → Link Checker", self.to_checker, fg=T["ORANGE"]).pack(side="left", padx=4)
-        ui.btn(bar, "🌐 Deschide raport HTML", self.open_html, fg=T["TEAL"]).pack(side="left", padx=4)
-        ui.btn(bar, "📂 Folder rapoarte", lambda: open_path(self.app.ensure_report_dir())).pack(side="left", padx=4)
-        ui.btn(bar, "✉ Email Link Map", self.email, primary=True).pack(side="left", padx=4)
+            ui.radio(bar, lbl, self.scope, val)
+        ui.btn(bar, "▶ Genereaza Link Map", self.run, primary=True)
+        ui.btn(bar, "🔗 URL-uri → Link Checker", self.to_checker, fg=T["ORANGE"])
+        ui.btn(bar, "🌐 Deschide raport HTML", self.open_html, fg=T["TEAL"])
+        ui.btn(bar, "📂 Folder rapoarte", lambda: open_path(self.app.ensure_report_dir()))
+        ui.btn(bar, "✉ Email Link Map", self.email, primary=True)
+        ui.flow(bar)
 
         self.summary = tk.Label(frame, text="Niciun rezultat inca.", bg=T["BG3"], fg=T["TEAL"], font=("Segoe UI", 9, "bold"),
                                 anchor="w", padx=10, pady=5)
@@ -59,8 +60,8 @@ class LinkMapTab:
 
         lf1 = ui.lframe(left, "Legaturi intre proiecte")
         lf1.pack(fill="both", expand=True, pady=(0, 4))
-        self.tv_links = ui.tree(lf1, [("from", "DIN", 120, "w"), ("to", "CATRE", 120, "w"), ("n", "NR", 40, "e"),
-                                      ("conf", "SIGURANTA", 80, "w"), ("kinds", "TIPURI", 120, "w")], height=8, selectmode="browse")
+        self.tv_links = ui.tree(lf1, [("from", "DIN", 95, "w"), ("to", "CATRE", 95, "w"), ("n", "NR", 36, "e"),
+                                      ("conf", "SIGURANTA", 90, "w"), ("kinds", "TIPURI", 90, "w")], height=8, selectmode="browse")
         self.tv_links.bind("<Double-1>", self._show_evidence)
         lf2 = ui.lframe(left, "Resurse comune (≥2 tool-uri)")
         lf2.pack(fill="both", expand=True)
