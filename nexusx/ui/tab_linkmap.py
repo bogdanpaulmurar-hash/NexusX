@@ -33,7 +33,7 @@ class LinkMapTab:
         ui.label(head, "🕸 Link Map — cum se leaga tool-urile tale intre ele si de sistemele firmei",
                  fg=T["ACCENT"], font=("Segoe UI", 11, "bold")).pack(side="left")
         ui.label(frame, "Analiza statica a codului: URL-uri, importuri, ProjectReference, cai/UNC, baze de date, SSO/OAuth, "
-                        "COM (Outlook/Excel/SAP), Selenium/Playwright, Apps Script, variabile de mediu, endpoint-uri.",
+                        "COM (Outlook/Excel/SAP), Selenium/Playwright, Apps Script, variabile de mediu, endpoint-uri, canale IPC Electron. Dublu-click pe o legatura intre proiecte = dovada ei.",
                  fg=T["TEXT3"], wraplength=1300, justify="left").pack(anchor="w", padx=14)
         bar = tk.Frame(frame, bg=T["BG2"])
         bar.pack(fill="x", padx=12, pady=6)
@@ -59,8 +59,9 @@ class LinkMapTab:
 
         lf1 = ui.lframe(left, "Legaturi intre proiecte")
         lf1.pack(fill="both", expand=True, pady=(0, 4))
-        self.tv_links = ui.tree(lf1, [("from", "DIN", 120, "w"), ("to", "CATRE", 120, "w"), ("n", "NR", 50, "e"),
-                                      ("kinds", "TIPURI", 160, "w")], height=8, selectmode="browse")
+        self.tv_links = ui.tree(lf1, [("from", "DIN", 120, "w"), ("to", "CATRE", 120, "w"), ("n", "NR", 40, "e"),
+                                      ("conf", "SIGURANTA", 80, "w"), ("kinds", "TIPURI", 120, "w")], height=8, selectmode="browse")
+        self.tv_links.bind("<Double-1>", self._show_evidence)
         lf2 = ui.lframe(left, "Resurse comune (≥2 tool-uri)")
         lf2.pack(fill="both", expand=True)
         self.tv_shared = ui.tree(lf2, [("kind", "TIP", 80, "w"), ("target", "RESURSA", 240, "w"), ("projects", "PROIECTE", 160, "w")],
@@ -132,7 +133,7 @@ class LinkMapTab:
                                  f"{len(shared)} resurse comune · {len(res.unique_urls())} URL-uri unice  —  salvat: {saved[0].parent}")
         self.tv_links.delete(*self.tv_links.get_children())
         for (a, b), es in sorted(links.items()):
-            self.tv_links.insert("", "end", values=(a, b, len(es), ", ".join(sorted({e.kind for e in es}))))
+            self.tv_links.insert("", "end", values=(a, b, len(es), self.result.link_evidence(es)[0], ", ".join(sorted({e.kind for e in es}))))
         self.tv_shared.delete(*self.tv_shared.get_children())
         for k, t, p in shared[:500]:
             self.tv_shared.insert("", "end", values=(k, t, ", ".join(p)))
@@ -162,6 +163,17 @@ class LinkMapTab:
             n += 1
             if n >= 5000:
                 break
+
+    def _show_evidence(self, _e=None) -> None:
+        sel = self.tv_links.selection()
+        if not sel or not self.result:
+            return
+        a, b = self.tv_links.item(sel[0], "values")[:2]
+        edges = self.result.project_links().get((a, b))
+        if edges:
+            conf, why = self.result.link_evidence(edges)
+            more = f"\n… inca {len(why) - 15} (vezi raportul HTML)" if len(why) > 15 else ""
+            messagebox.showinfo(f"{a} → {b}", f"Siguranta: {conf}\n\n" + "\n".join(why[:15]) + more)
 
     def _edge_path(self) -> Optional[Path]:
         sel = self.tv_edges.selection()

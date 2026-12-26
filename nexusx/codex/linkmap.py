@@ -16,6 +16,10 @@ other tools:
   auth        SSO / OAuth / MSAL / ADFS / tenant / client-id usage
   env         environment variables read by the code
   endpoint    HTTP routes exposed or called (/api/…, @app.route, [HttpGet])
+  ipc         Electron channels (ipcMain / ipcRenderer / webContents) and preload bridges
+
+Every cross-project link says how sure it is and why (file and line), and the
+report lists what the analysis could not see.
 
 It then resolves project → project dependencies (shared paths, imports of another
 project's modules, ProjectReferences) and resources shared by several tools.
@@ -28,19 +32,22 @@ import datetime
 import html
 import io
 import json
+import os
 import re
 import sys
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path, PureWindowsPath
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from .. import APP_NAME, APP_VERSION
 from .constants import DEFAULT_EXCLUDED, is_code_file
 from .redact import redact
-from .scanner import ScanOptions, is_binary, read_text, scan_folder
+from .scanner import MB, ScanOptions, is_binary, read_text, scan_folder
 
-KINDS = ("url", "import", "project_ref", "path", "db", "automation", "auth", "env", "endpoint")
+KINDS = ("url", "import", "project_ref", "path", "db", "automation", "auth", "env", "endpoint", "ipc")
+_JS_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"}
+SURE, LIKELY, UNSURE = "sigur", "probabil", "de verificat"
 
 _STDLIB: Set[str] = set(getattr(sys, "stdlib_module_names", ())) | {
     "os", "sys", "re", "json", "time", "datetime", "pathlib", "typing", "logging", "threading",
@@ -58,7 +65,7 @@ _IMPORT_PATTERNS: List[Tuple[Set[str], "re.Pattern[str]"]] = [
     ({".py", ".pyw", ".pyi"}, re.compile(r"^\s*from\s+([\w.]+)\s+import\b")),
     ({".py", ".pyw", ".pyi"}, re.compile(r"^\s*import\s+([\w.]+(?:\s*,\s*[\w.]+)*)")),
     ({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"},
-     re.compile(r"""(?:^\s*import\s[^'"]*?from\s*|^\s*import\s*|require\(\s*|import\(\s*)['"]([^'"]+)['"]""")),
+     re.compile(r"""(?:^\s*import\s[^'"]*?from\s*|^\s*import\s*|^\s*export\s[^'"]*?\sfrom\s*|^\s*\}\s*from\s*|require\(\s*|import\(\s*)['"]([^'"]+)['"]""")),
     ({".cs"}, re.compile(r"^\s*using\s+(?:static\s+)?([\w.]+)\s*;")),
     ({".java", ".kt", ".scala", ".groovy"}, re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)")),
     ({".vb"}, re.compile(r"^\s*Imports\s+([\w.]+)", re.I)),
@@ -92,6 +99,10 @@ _ENV_RE = re.compile(r"""(?:os\.environ(?:\.get)?\(?\[?\s*['"]([A-Z0-9_]+)['"]|o
 _ENDPOINT_RE = re.compile(r"""(?:@(?:app|router|bp|blueprint|api)\.(?:route|get|post|put|delete|patch)\(\s*['"]([^'"]+)['"]|
                               \[(?:Http(?:Get|Post|Put|Delete|Patch)|Route)\(\s*"([^"]*)"\)\]|
                               ['"](/api/[A-Za-z0-9_\-/{}.:]+)['"])""", re.X)
+_IPC_RE = re.compile(r"""\b(ipcMain|ipcRenderer|webContents)\.(handle|handleOnce|on|once|invoke|send|sendSync)\(\s*['"`]([^'"`$]+)['"`]""")
+_BRIDGE_RE = re.compile(r"""\bcontextBridge\.exposeInMainWorld\(\s*['"]([^'"]+)['"]""")
+# module name only known when the code runs → the analysis cannot follow it
+_DYNAMIC_RE = re.compile(r"""(?:\brequire\(|\bimport\(|\bimport_module\(|\b__import__\()\s*(?=[^'"\s)])""")
 _PROJ_REF_RE = re.compile(r"""<(ProjectReference|PackageReference|Reference|COMReference)\s+Include\s*=\s*"([^"]+)"(?:[^>]*Version\s*=\s*"([^"]+)")?""", re.I)
 
 # A pattern can only match a line that contains one of these (lower-case) strings.
@@ -130,6 +141,8 @@ class Edge:
     detail: str = ""
     resolved_project: str = ""   # another project this edge points into
     scope: str = ""              # import scope: stdlib | third-party | own | cross
+    confidence: str = ""         # for cross-project links: sigur | probabil | de verificat
+    basis: str = ""              # why this points into resolved_project
 
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -149,6 +162,7 @@ class ProjectInfo:
 class LinkMapResult:
     projects: List[ProjectInfo] = field(default_factory=list)
     edges: List[Edge] = field(default_factory=list)
+    limits: List[Tuple[str, str]] = field(default_factory=list)   # (project, what was not analysed)
     generated: str = field(default_factory=lambda: datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
     # ── derived views ──
@@ -158,6 +172,22 @@ class LinkMapResult:
             if e.resolved_project and e.resolved_project != e.project:
                 out[(e.project, e.resolved_project)].append(e)
         return out
+
+    def link_evidence(self, edges: List[Edge]) -> Tuple[str, List[str]]:
+        """(confidence, reasons) for one project → project link: the strongest evidence wins."""
+        order = (SURE, LIKELY, UNSURE)
+        best = min((e.confidence or UNSURE for e in edges), key=order.index, default=UNSURE)
+        strong_first = sorted(edges, key=lambda e: order.index(e.confidence or UNSURE))
+        return best, list(dict.fromkeys(f"{e.basis} ({e.file}:{e.line})" for e in strong_first))
+
+    def ipc_channels(self) -> List[Tuple[str, str, int, int, str]]:
+        """(project, channel, senders, receivers, note) for Electron IPC channels."""
+        acc: Dict[Tuple[str, str], List[int]] = defaultdict(lambda: [0, 0])
+        for e in self.edges:
+            if e.kind == "ipc" and not e.detail.startswith("bridge"):
+                acc[(e.project, e.target)][0 if e.detail.startswith("trimite") else 1] += 1
+        return [(p, ch, s, r, "" if s and r else ("fara receptor" if s else "fara emitator"))
+                for (p, ch), (s, r) in sorted(acc.items())]
 
     def shared_resources(self) -> List[Tuple[str, str, List[str]]]:
         by: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
@@ -235,7 +265,8 @@ def _project_index(name: str, root: Path, files: List[Path]) -> ProjectInfo:
     return info
 
 
-def _scan_file(project: str, root: Path, fp: Path, redact_secrets: bool) -> List[Edge]:
+def _scan_file(project: str, root: Path, fp: Path, redact_secrets: bool,
+               notes: Optional[Dict[str, List[str]]] = None) -> List[Edge]:
     edges: List[Edge] = []
     try:
         rel = str(fp.relative_to(root))
@@ -283,11 +314,25 @@ def _scan_file(project: str, root: Path, fp: Path, redact_secrets: bool) -> List
 
     for i, line in enumerate(text.splitlines(), 1):
         if len(line) > 3000:  # minified / data blobs
+            if notes is not None:
+                notes["long"].append(f"{rel}:{i}")
             line = line[:3000]
         stripped = line.strip()
         if not stripped:
             continue
         low = line.lower()
+        if notes is not None and ("require(" in line or "import" in line) and suffix in _JS_EXTS | {".py", ".pyw"} \
+                and not stripped.startswith(("#", "//", "*")) and _DYNAMIC_RE.search(line):
+            notes["dynamic"].append(f"{rel}:{i}")
+        if suffix in _JS_EXTS:
+            if "ipc" in line or "webContents" in line:
+                for m in _IPC_RE.finditer(line):
+                    obj, verb, channel = m.groups()
+                    sends = obj == "webContents" and verb == "send" or obj == "ipcRenderer" and verb.startswith(("send", "invoke"))
+                    add(i, "ipc", channel, f"{'trimite' if sends else 'primeste'} ({obj}.{verb})")
+            if "contextBridge" in line:
+                for m in _BRIDGE_RE.finditer(line):
+                    add(i, "ipc", m.group(1), "bridge (preload → pagina)")
         if "://" in line:
             for u in URL_RE.findall(line):
                 u = _clean_url(u)
@@ -349,7 +394,25 @@ def analyse(projects: Iterable[Tuple[str, Path]], scan_opts: Optional[ScanOption
             continue
         if progress:
             progress(f"🔍 [{name}] scanare {root}")
-        files = [f for f in scan_folder(root, opts, stop=stop) if is_code_file(f) and not is_binary(f)]
+        files, too_big, binary = [], [], 0
+        for f in scan_folder(root, replace(opts, max_bytes=sys.maxsize), stop=stop):
+            if not is_code_file(f):
+                continue
+            try:
+                size = f.stat().st_size
+            except OSError:
+                continue
+            if size > opts.max_bytes:
+                too_big.append(f.name)
+            elif is_binary(f):
+                binary += 1
+            else:
+                files.append(f)
+        if too_big:
+            result.limits.append((name, f"{len(too_big)} fisiere de cod peste {opts.max_bytes // MB} MB neanalizate: "
+                                        + ", ".join(too_big[:5])))
+        if binary:
+            result.limits.append((name, f"{binary} fisiere binare cu extensie de cod neanalizate"))
         file_lists[name] = (root, files)
         result.projects.append(_project_index(name, root, files))
 
@@ -357,10 +420,15 @@ def analyse(projects: Iterable[Tuple[str, Path]], scan_opts: Optional[ScanOption
         if stop and stop():
             break
         n_before = len(result.edges)
+        notes: Dict[str, List[str]] = {"long": [], "dynamic": []}
         for fp in files:
             if stop and stop():
                 break
-            result.edges.extend(_scan_file(name, root, fp, redact_secrets))
+            result.edges.extend(_scan_file(name, root, fp, redact_secrets, notes))
+        for key, text in (("dynamic", "importuri cu nume calculat la rulare (nu pot fi urmarite)"),
+                          ("long", "linii foarte lungi (minificate) analizate doar pana la 3000 de caractere")):
+            if notes[key]:
+                result.limits.append((name, f"{len(notes[key])} {text}: " + ", ".join(notes[key][:3])))
         if progress:
             progress(f"✅ [{name}] {len(files)} fisiere → {len(result.edges) - n_before} legaturi")
 
@@ -372,6 +440,9 @@ def _resolve(result: LinkMapResult) -> None:
     roots = sorted(((p.name, str(p.root.resolve()).lower().rstrip("\\/")) for p in result.projects),
                    key=lambda x: -len(x[1]))
     mod_owner: Dict[str, str] = {}
+    mod_count: Counter = Counter()
+    for p in result.projects:
+        mod_count.update({n.lower() for n in p.modules | p.namespaces | p.package_names})
     for p in result.projects:
         for m in p.modules:
             mod_owner.setdefault(m.lower(), p.name)
@@ -379,6 +450,7 @@ def _resolve(result: LinkMapResult) -> None:
             mod_owner.setdefault(ns.lower(), p.name)
         for pk in p.package_names:
             mod_owner.setdefault(pk.lower(), p.name)
+    roots_by_name = {p.name: p.root.resolve() for p in result.projects}
     own_mods = {p.name: {m.lower() for m in p.modules | p.namespaces} for p in result.projects}
 
     def owner_of_path(path: str) -> str:
@@ -397,11 +469,20 @@ def _resolve(result: LinkMapResult) -> None:
     for e in result.edges:
         if e.kind == "path":
             e.resolved_project = owner_of_path(e.target)
+            if e.resolved_project:
+                e.confidence, e.basis = SURE, "cale catre folderul proiectului"
         elif e.kind == "import":
             mod = e.target.lstrip(".").lower()
             top = mod.split(".")[0] if not e.target.startswith((".", "/")) else ""
             if e.target.startswith("."):
                 e.scope = "own"
+                # JS/TS "../other-tool/x" can leave the project folder
+                if e.target.startswith(("./", "../")) and Path(e.file).suffix.lower() in _JS_EXTS:
+                    base = roots_by_name[e.project] / Path(e.file.replace("\\", "/")).parent
+                    owner = owner_of_path(os.path.normpath(base / e.target))
+                    if owner and owner != e.project:
+                        e.scope, e.resolved_project = "cross", owner
+                        e.confidence, e.basis = SURE, f"import relativ '{e.target}' care iese din proiect"
             elif mod in own_mods.get(e.project, set()) or top in own_mods.get(e.project, set()):
                 e.scope = "own"
             elif top in _STDLIB or mod.startswith(("system", "microsoft.", "java.", "javax.", "node:")):
@@ -409,15 +490,22 @@ def _resolve(result: LinkMapResult) -> None:
             else:
                 owner = mod_owner.get(mod) or mod_owner.get(top) or ""
                 # longest namespace prefix (C#)
+                matched = mod if mod in mod_owner else top
                 if not owner:
                     parts = mod.split(".")
                     for k in range(len(parts), 0, -1):
-                        owner = mod_owner.get(".".join(parts[:k]), "")
+                        matched = ".".join(parts[:k])
+                        owner = mod_owner.get(matched, "")
                         if owner:
                             break
                 if owner and owner != e.project:
                     e.scope = "cross"
                     e.resolved_project = owner
+                    if mod_count[matched] > 1:
+                        e.confidence = UNSURE
+                        e.basis = f"numele '{matched}' exista in {mod_count[matched]} proiecte"
+                    else:
+                        e.confidence, e.basis = LIKELY, f"nume de modul: '{matched}' e definit in {owner}"
                 else:
                     e.scope = "third-party"
         elif e.kind == "project_ref":
@@ -427,10 +515,12 @@ def _resolve(result: LinkMapResult) -> None:
                 owner = mod_owner.get(stem, "")
                 if owner and owner != e.project:
                     e.resolved_project = owner
+                    e.confidence, e.basis = SURE, f"{e.detail.split()[0] if e.detail else 'referinta'} catre {stem}"
             else:
                 owner = mod_owner.get(e.target.lower(), "")
                 if owner and owner != e.project:
                     e.resolved_project = owner
+                    e.confidence, e.basis = LIKELY, f"dependinta cu acelasi nume ca un modul din {owner}: '{e.target}'"
 
 
 # ── renderers ────────────────────────────────────────────────────────────────
@@ -453,6 +543,14 @@ def _mermaid(result: LinkMapResult) -> str:
     return "\n".join(lines)
 
 
+_GENERAL_LIMIT = ("Analiza este statica: adresele, caile si importurile construite la rulare nu sunt vazute, "
+                  "iar o potrivire dupa nume nu dovedeste ca tool-ul chiar apeleaza celalalt proiect.")
+
+
+def _limit_lines(result: LinkMapResult) -> List[str]:
+    return [_GENERAL_LIMIT] + [f"{p}: {t}" for p, t in result.limits]
+
+
 def to_markdown(result: LinkMapResult, max_per_kind: int = 60) -> str:
     out = io.StringIO()
     w = out.write
@@ -466,10 +564,11 @@ def to_markdown(result: LinkMapResult, max_per_kind: int = 60) -> str:
     links = result.project_links()
     w("\n## Legaturi intre proiecte\n\n")
     if links:
-        w("| Din | Catre | Tip | Exemple |\n|---|---|---|---|\n")
+        w("| Din | Catre | Siguranta | Tip | Dovada |\n|---|---|---|---|---|\n")
         for (a, b), es in sorted(links.items()):
-            ex = "; ".join(f"`{e.file}:{e.line}` {e.target[:60]}" for e in es[:3])
-            w(f"| {a} | {b} | {', '.join(sorted({e.kind for e in es}))} ({len(es)}) | {ex} |\n")
+            conf, why = result.link_evidence(es)
+            ex = "; ".join(why[:3]).replace("|", "\\|")
+            w(f"| {a} | {b} | {conf} | {', '.join(sorted({e.kind for e in es}))} ({len(es)}) | {ex} |\n")
     else:
         w("_Nicio dependenta directa intre proiectele analizate._\n")
     shared = result.shared_resources()
@@ -480,6 +579,14 @@ def to_markdown(result: LinkMapResult, max_per_kind: int = 60) -> str:
             w(f"| {kind} | `{target[:120]}` | {', '.join(projs)} |\n")
     else:
         w("_Nicio resursa comuna detectata._\n")
+    channels = result.ipc_channels()
+    if channels:
+        w("\n## Canale IPC (Electron)\n\n| Proiect | Canal | Trimit | Primesc | Observatie |\n|---|---|---:|---:|---|\n")
+        for proj, ch, s, r, note in channels[:200]:
+            w(f"| {proj} | `{ch}` | {s} | {r} | {note} |\n")
+    w("\n## Limitele analizei\n\n")
+    for line in _limit_lines(result):
+        w(f"- {line}\n")
     w("\n## Graf\n\n```mermaid\n" + _mermaid(result) + "\n```\n")
     for p in result.projects:
         pe = [e for e in result.edges if e.project == p.name]
@@ -511,8 +618,12 @@ def to_json(result: LinkMapResult) -> str:
         "tool": f"{APP_NAME} v{APP_VERSION}",
         "projects": [{"name": p.name, "root": str(p.root), "files": p.files,
                       "modules": sorted(p.modules)[:200], "namespaces": sorted(p.namespaces)} for p in result.projects],
-        "project_links": [{"from": a, "to": b, "count": len(es), "kinds": sorted({e.kind for e in es})}
+        "project_links": [{"from": a, "to": b, "count": len(es), "kinds": sorted({e.kind for e in es}),
+                           "confidence": result.link_evidence(es)[0], "evidence": result.link_evidence(es)[1][:20]}
                           for (a, b), es in result.project_links().items()],
+        "ipc_channels": [{"project": p, "channel": c, "senders": s, "receivers": r, "note": n}
+                         for p, c, s, r, n in result.ipc_channels()],
+        "limits": _limit_lines(result),
         "shared_resources": [{"kind": k, "target": t, "projects": p} for k, t, p in result.shared_resources()],
         "edges": [e.to_dict() for e in result.edges],
     }, indent=2, ensure_ascii=False)
@@ -521,9 +632,9 @@ def to_json(result: LinkMapResult) -> str:
 def to_csv(result: LinkMapResult) -> str:
     buf = io.StringIO()
     wr = csv.writer(buf)
-    wr.writerow(["project", "file", "line", "kind", "target", "scope", "resolved_project", "detail"])
+    wr.writerow(["project", "file", "line", "kind", "target", "scope", "resolved_project", "detail", "confidence", "basis"])
     for e in result.edges:
-        wr.writerow([e.project, e.file, e.line, e.kind, e.target, e.scope, e.resolved_project, e.detail])
+        wr.writerow([e.project, e.file, e.line, e.kind, e.target, e.scope, e.resolved_project, e.detail, e.confidence, e.basis])
     return buf.getvalue()
 
 
@@ -535,22 +646,48 @@ def to_html(result: LinkMapResult) -> str:
         for x in result.edges)
     shared = "".join(f"<tr><td>{e(k)}</td><td class='t'>{e(t)}</td><td>{e(', '.join(p))}</td></tr>"
                      for k, t, p in result.shared_resources())
-    links = "".join(f"<tr><td>{e(a)}</td><td>{e(b)}</td><td>{len(es)}</td><td>{e(', '.join(sorted({x.kind for x in es})))}</td></tr>"
-                    for (a, b), es in sorted(result.project_links().items()))
+    badge = {SURE: "ok", LIKELY: "mid", UNSURE: "low"}
+    links = ""
+    for (a, b), es in sorted(result.project_links().items()):
+        conf, why = result.link_evidence(es)
+        items = "".join(f"<li>{e(w)}</li>" for w in why[:20])
+        links += (f"<tr><td>{e(a)}</td><td>{e(b)}</td><td><span class='b {badge[conf]}'>{conf}</span></td>"
+                  f"<td>{e(', '.join(sorted({x.kind for x in es})))}</td>"
+                  f"<td><details><summary>{len(es)} dovezi</summary><ul>{items}</ul></details></td></tr>")
+    channels = "".join(f"<tr><td>{e(p)}</td><td class='t'>{e(c)}</td><td>{s}</td><td>{r}</td><td>{e(n)}</td></tr>"
+                       for p, c, s, r, n in result.ipc_channels())
+    if channels:
+        channels = ("<section><h2>Canale IPC (Electron)</h2><table><tr><th>Proiect</th><th>Canal</th><th>Trimit</th>"
+                    f"<th>Primesc</th><th>Observatie</th></tr>{channels}</table></section>")
+    limits = "".join(f"<li>{e(t)}</li>" for t in _limit_lines(result))
+    cards = "".join(f"<div class='card'><b>{n}</b><span>{label}</span></div>" for n, label in (
+        (len(result.projects), "proiecte"), (len(result.project_links()), "legaturi intre proiecte"),
+        (len(result.shared_resources()), "resurse comune"), (len(result.edges), "legaturi in total")))
     kinds_opts = "".join(f"<option>{k}</option>" for k in KINDS)
-    return f"""<!DOCTYPE html><html lang="ro"><head><meta charset="UTF-8"><title>{APP_NAME} Link Map</title>
-<style>body{{background:#1c1f26;color:#e8edf3;font-family:"Segoe UI",Arial,sans-serif;padding:20px}}
-h1,h2{{color:#00c2de}} table{{border-collapse:collapse;width:100%;font-size:13px}}
-td,th{{border:1px solid #3a4050;padding:4px 8px;vertical-align:top}} th{{background:#2a2f3a;color:#7dd3fc;position:sticky;top:0}}
-td.t{{word-break:break-all;font-family:Consolas,monospace}} input,select{{background:#262a34;color:#e8edf3;border:1px solid #3a4050;padding:6px}}
-.mermaid{{background:#fff;border-radius:8px;padding:10px}}</style>
+    return f"""<!DOCTYPE html><html lang="ro"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{APP_NAME} Link Map</title>
+<style>:root{{--bg:#14171d;--panel:#1c2029;--line:#2e3441;--text:#e8edf3;--dim:#8e9bb0;--acc:#22c3dd}}
+@media(prefers-color-scheme:light){{:root{{--bg:#f4f6f9;--panel:#fff;--line:#dde2ea;--text:#1d2430;--dim:#5c6778;--acc:#006f87}}}}
+body{{background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",system-ui,sans-serif;max-width:1400px;margin:0 auto;padding:24px}}
+h1{{margin:0;font-size:24px}} h2{{font-size:15px;margin:0 0 10px;color:var(--acc)}} .dim{{color:var(--dim)}}
+.cards{{display:flex;flex-wrap:wrap;gap:12px;margin:18px 0}} .card{{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 20px;min-width:150px}}
+.card b{{display:block;font-size:26px;color:var(--acc)}} .card span{{color:var(--dim);font-size:12px}}
+section{{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px;overflow-x:auto}}
+table{{border-collapse:collapse;width:100%;font-size:13px}} td,th{{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}}
+th{{color:var(--dim);font-weight:600;position:sticky;top:0;background:var(--panel)}} tbody tr:hover,table tr:hover td{{background:rgba(34,195,221,.07)}}
+td.t{{word-break:break-all;font-family:Consolas,monospace}} input,select{{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 10px}}
+.b{{border-radius:20px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap}} .ok{{background:#14532d;color:#86efac}}
+.mid{{background:#713f12;color:#fde68a}} .low{{background:#7f1d1d;color:#fecaca}} ul{{margin:6px 0;padding-left:18px}}
+.mermaid{{background:#fff;color:#000;border-radius:8px;padding:10px}}</style>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script></head><body>
-<h1>🕸 {APP_NAME} Link Map</h1><p>Generat: {result.generated} · {len(result.projects)} proiecte · {len(result.edges)} legaturi</p>
-<h2>Graf</h2><div class="mermaid">{e(_mermaid(result))}</div>
-<h2>Legaturi intre proiecte</h2><table><tr><th>Din</th><th>Catre</th><th>Nr.</th><th>Tipuri</th></tr>{links}</table>
-<h2>Resurse comune</h2><table><tr><th>Tip</th><th>Resursa</th><th>Proiecte</th></tr>{shared}</table>
-<h2>Toate legaturile</h2><p><input id="q" placeholder="filtru text…" size="40"> <select id="k"><option value="">toate tipurile</option>{kinds_opts}</select></p>
-<table id="all"><tr><th>Proiect</th><th>Tip</th><th>Tinta</th><th>Scope</th><th>Proiect tinta</th><th>Sursa</th></tr>{rows}</table>
+<h1>🕸 {APP_NAME} Link Map</h1><div class="dim">Generat: {result.generated} · {APP_NAME} v{APP_VERSION}</div>
+<div class="cards">{cards}</div>
+<section><h2>Legaturi intre proiecte</h2><table><tr><th>Din</th><th>Catre</th><th>Siguranta</th><th>Tipuri</th><th>Dovada</th></tr>{links}</table></section>
+<section><h2>Graf</h2><div class="mermaid">{e(_mermaid(result))}</div></section>
+<section><h2>Resurse comune</h2><table><tr><th>Tip</th><th>Resursa</th><th>Proiecte</th></tr>{shared}</table></section>
+{channels}<section><h2>Limitele analizei</h2><ul>{limits}</ul></section>
+<section><h2>Toate legaturile</h2><p><input id="q" placeholder="filtru text…" size="40"> <select id="k"><option value="">toate tipurile</option>{kinds_opts}</select></p>
+<table id="all"><tr><th>Proiect</th><th>Tip</th><th>Tinta</th><th>Scope</th><th>Proiect tinta</th><th>Sursa</th></tr>{rows}</table></section>
 <script>try{{mermaid.initialize({{startOnLoad:true,theme:'default'}});}}catch(e){{}}
 function f(){{var q=document.getElementById('q').value.toLowerCase(),k=document.getElementById('k').value;
 document.querySelectorAll('#all tr[data-kind]').forEach(function(r){{var ok=(!k||r.dataset.kind==k)&&(!q||r.textContent.toLowerCase().indexOf(q)>=0);r.style.display=ok?'':'none';}});}}

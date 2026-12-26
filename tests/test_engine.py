@@ -115,6 +115,29 @@ class CodeExportTests(unittest.TestCase):
             self.assertTrue(fn(res))
         imp = [e for e in res.edges if e.kind == "import" and e.target == "os"]
         self.assertEqual(imp[0].scope, "stdlib")
+        conf, why = res.link_evidence(links[("ProjB", "ProjA")])
+        self.assertIn(conf, ("sigur", "probabil"))
+        self.assertTrue(why and "(" in why[0])
+
+    def test_linkmap_electron_and_limits(self):
+        app, lib = self.tmp / "ElApp", self.tmp / "ElLib"
+        app.mkdir()
+        lib.mkdir()
+        (lib / "helper.js").write_text("export const x = 1\n")
+        (app / "main.js").write_text("import {\n  x\n} from '../ElLib/helper'\n"
+                                     "ipcMain.handle('save', f)\nipcMain.on('orphan', f)\nconst m = require(name)\n")
+        (app / "renderer.js").write_text("ipcRenderer.invoke('save', 1)\ncontextBridge.exposeInMainWorld('api', {})\n")
+        (app / "huge.js").write_text("//" + "x" * 3000)
+        res = linkmap.analyse([("ElApp", app), ("ElLib", lib)], ScanOptions(max_bytes=2000))
+        self.assertEqual(res.link_evidence(res.project_links()[("ElApp", "ElLib")])[0], "sigur")
+        ch = {c: (s, r, n) for _p, c, s, r, n in res.ipc_channels()}
+        self.assertEqual(ch, {"save": (1, 1, ""), "orphan": (0, 1, "fara emitator")})
+        text = " ".join(t for _p, t in res.limits)
+        self.assertIn("huge.js", text)
+        self.assertIn("calculat la rulare", text)
+        md = linkmap.to_markdown(res)
+        self.assertIn("Limitele analizei", md)
+        self.assertIn("orphan", linkmap.to_html(res))
 
 
 def _make_docx(path: Path):
