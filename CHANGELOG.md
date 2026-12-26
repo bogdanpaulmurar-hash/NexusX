@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 — 2026-12-26 — Link Map cu dovezi și limite
+Idei inspirate din [REA](https://github.com/morluto/rea) (MIT); nu s-a preluat cod.
+- Fiecare legătură între proiecte are siguranță (sigur / probabil / de verificat) și dovada (fișier:linie).
+  În aplicație: dublu-click pe legătură.
+- Secțiune „Limitele analizei”: fișiere prea mari sau binare, importuri calculate la rulare, linii minificate.
+- Aplicații Electron: canale IPC (cine trimite, cine primește, canale fără pereche) și punțile din preload.
+- JavaScript/TypeScript: importurile pe mai multe linii, `export … from` și importurile relative care ies din proiect.
+- Raportul HTML are aspect nou (carduri cu totaluri, temă deschisă/închisă).
+
 ## 1.1.2 — 2026-12-26 — performanță
 - Link Map de ~2,7× mai rapid (25 MB de cod: 3,3 s → 1,2 s), cu aceleași legături găsite.
 - Scanarea cu MD5 și numărare de linii de ~3,6× mai rapidă (1,57 s → 0,44 s): fiecare fișier este deschis o singură dată.
