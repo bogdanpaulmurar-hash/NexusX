@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2 — 2026-12-26 — performanță
+- Link Map de ~2,7× mai rapid (25 MB de cod: 3,3 s → 1,2 s), cu aceleași legături găsite.
+- Scanarea cu MD5 și numărare de linii de ~3,6× mai rapidă (1,57 s → 0,44 s): fiecare fișier este deschis o singură dată.
+- Link Checker: interfața nu se mai blochează la liste mari (totalurile se recalculează de cel mult 4 ori pe secundă).
+
 ## 1.1.1 — 2026-12-26 — performanță
 - Redactarea secretelor este de ~14× mai rapidă (25 MB de cod: 15,3 s → 1,1 s), cu rezultat identic.
 - OneNote: un text nu mai este pierdut când lângă el există octeți UTF-8 invalizi.

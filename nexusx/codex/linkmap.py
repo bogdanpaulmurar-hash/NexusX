@@ -94,6 +94,31 @@ _ENDPOINT_RE = re.compile(r"""(?:@(?:app|router|bp|blueprint|api)\.(?:route|get|
                               ['"](/api/[A-Za-z0-9_\-/{}.:]+)['"])""", re.X)
 _PROJ_REF_RE = re.compile(r"""<(ProjectReference|PackageReference|Reference|COMReference)\s+Include\s*=\s*"([^"]+)"(?:[^>]*Version\s*=\s*"([^"]+)")?""", re.I)
 
+# A pattern can only match a line that contains one of these (lower-case) strings.
+# Checking them first is much cheaper than running every regex on every line.
+_DB_HINTS = ("=", "://", "jdbc:", "sqlite3", ".db", ".sqlite", ".accdb", ".mdb")
+_AUTOMATION_HINTS = {
+    "selenium": ("driver.get(",), "playwright": (".goto(",), "browser": ("webbrowser.open",),
+    "com": ("dispatch", "getobject", "getactiveobject", "createobject"),
+    "process": ("subprocess.", "os.startfile", "os.system", "process.start"),
+    "gui_automation": ("pyautogui", "pywinauto", "uiautomation", "flaui", "autoit", "keyboard.send", "sendkeys"),
+    "apps_script": ("app.",),
+    "http_client": ("requests", "httpx", "aiohttp", "urllib.request", "httpclient", "axios", "fetch"),
+    "sap": ("sapgui", "guiapplication", "scriptingengine", "sap.functions", "pyrfc", "rfcconnection"),
+}
+_AUTH_HINTS = ("login.microsoftonline.com", "adfs", "msal", "publicclientapplication",
+               "confidentialclientapplication", "oauth", "saml", "openid", "ntlm", "kerberos", "tenant",
+               "client", "azure.identity", "defaultazurecredential", "negotiate",
+               "integratedwindowsauthentication", "usedefaultcredentials")
+_ENV_HINTS = ("os.environ", "os.getenv", "getenvironmentvariable", "process.env.", "%")
+
+
+def _has(text: str, hints: Tuple[str, ...]) -> bool:
+    for h in hints:
+        if h in text:
+            return True
+    return False
+
 
 @dataclass
 class Edge:
@@ -248,46 +273,63 @@ def _scan_file(project: str, root: Path, fp: Path, redact_secrets: bool) -> List
         except Exception:
             pass
 
+    # hints that appear nowhere in the file are dropped once, not tested per line
+    whole = text.lower()
+    imports = [pat for exts, pat in _IMPORT_PATTERNS if suffix in exts]
+    automation = [(label, pat, hints) for label, pat in _AUTOMATION
+                  for hints in [tuple(h for h in _AUTOMATION_HINTS[label] if h in whole)] if hints]
+    auth_hints = tuple(h for h in _AUTH_HINTS if h in whole)
+    env_hints = tuple(h for h in _ENV_HINTS if h in whole)
+
     for i, line in enumerate(text.splitlines(), 1):
         if len(line) > 3000:  # minified / data blobs
             line = line[:3000]
         stripped = line.strip()
         if not stripped:
             continue
-        for u in URL_RE.findall(line):
-            u = _clean_url(u)
-            if len(u) > 10 and not _is_namespace_url(u):
-                add(i, "url", u, stripped[:200])
-        for exts, pat in _IMPORT_PATTERNS:
-            if suffix in exts:
-                m = pat.search(line)
-                if m:
-                    for mod in re.split(r"\s*,\s*", m.group(1)):
-                        mod = mod.split(" as ")[0].strip()
-                        if mod:
-                            add(i, "import", mod, stripped[:200])
-        for m in _PROJ_REF_RE.finditer(line):
-            add(i, "project_ref", m.group(2), f"{m.group(1)}" + (f" v{m.group(3)}" if m.group(3) else ""))
-        for m in WIN_PATH_RE.finditer(line):
-            p = m.group(1).rstrip(" .,;)")
-            if len(p) > 4 and not p.lower().startswith(("c:\\windows\\system32", "c:/windows/system32")):
-                add(i, "path", p, stripped[:200])
-        for m in UNC_RE.finditer(line):
-            add(i, "path", m.group(1).rstrip(" .,;)"), stripped[:200])
-        for m in _DB_RE.finditer(line):
-            add(i, "db", next(g for g in m.groups() if g), stripped[:200])
-        for label, pat in _AUTOMATION:
-            for m in pat.finditer(line):
-                add(i, "automation", m.group(1).strip(), label)
-        for m in _AUTH_RE.finditer(line):
-            add(i, "auth", m.group(1), stripped[:200])
-        for m in _ENV_RE.finditer(line):
-            var = next((g for g in m.groups() if g), "")
-            if var and not (suffix not in (".bat", ".cmd") and m.group(5)):
-                add(i, "env", var, stripped[:200])
-        for m in _ENDPOINT_RE.finditer(line):
-            ep = next((g for g in m.groups() if g), "")
-            add(i, "endpoint", ep, stripped[:200])
+        low = line.lower()
+        if "://" in line:
+            for u in URL_RE.findall(line):
+                u = _clean_url(u)
+                if len(u) > 10 and not _is_namespace_url(u):
+                    add(i, "url", u, stripped[:200])
+        for pat in imports:
+            m = pat.search(line)
+            if m:
+                for mod in re.split(r"\s*,\s*", m.group(1)):
+                    mod = mod.split(" as ")[0].strip()
+                    if mod:
+                        add(i, "import", mod, stripped[:200])
+        if "<" in line:
+            for m in _PROJ_REF_RE.finditer(line):
+                add(i, "project_ref", m.group(2), f"{m.group(1)}" + (f" v{m.group(3)}" if m.group(3) else ""))
+        if ":" in line:
+            for m in WIN_PATH_RE.finditer(line):
+                p = m.group(1).rstrip(" .,;)")
+                if len(p) > 4 and not p.lower().startswith(("c:\\windows\\system32", "c:/windows/system32")):
+                    add(i, "path", p, stripped[:200])
+        if "\\\\" in line:
+            for m in UNC_RE.finditer(line):
+                add(i, "path", m.group(1).rstrip(" .,;)"), stripped[:200])
+        if _has(low, _DB_HINTS):
+            for m in _DB_RE.finditer(line):
+                add(i, "db", next(g for g in m.groups() if g), stripped[:200])
+        for label, pat, hints in automation:
+            if _has(low, hints):
+                for m in pat.finditer(line):
+                    add(i, "automation", m.group(1).strip(), label)
+        if auth_hints and _has(low, auth_hints):
+            for m in _AUTH_RE.finditer(line):
+                add(i, "auth", m.group(1), stripped[:200])
+        if env_hints and _has(low, env_hints):
+            for m in _ENV_RE.finditer(line):
+                var = next((g for g in m.groups() if g), "")
+                if var and not (suffix not in (".bat", ".cmd") and m.group(5)):
+                    add(i, "env", var, stripped[:200])
+        if "@" in line or "[" in line or "/api/" in line:
+            for m in _ENDPOINT_RE.finditer(line):
+                ep = next((g for g in m.groups() if g), "")
+                add(i, "endpoint", ep, stripped[:200])
     return edges
 
 

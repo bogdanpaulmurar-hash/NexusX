@@ -32,6 +32,7 @@ class LinksTab:
         self.files: List[Path] = []
         self.records: List[LinkRecord] = []
         self._iid: Dict[int, str] = {}
+        self._stats_due = False
         self._by_iid: Dict[str, LinkRecord] = {}
         self.running = False
         self.stop_requested = False
@@ -176,9 +177,13 @@ class LinksTab:
         iid = self._iid.get(id(r))
         if iid and self.tree.exists(iid):
             self.tree.item(iid, values=self._row(r), tags=(status_group(r.status),))
-        self.update_stats()
+        # counting all links for every checked link is quadratic: refresh at most 4×/s
+        if not self._stats_due:
+            self._stats_due = True
+            self.app.after(250, self.update_stats)
 
     def update_stats(self) -> None:
+        self._stats_due = False
         s = reporter.summarize(self.records)
         self.lbl_stats.config(text=f"Total: {s['total']} | ✓ OK: {s['ok']} | ✗ Erori: {s['broken']} | ⚠ Auth: {s['auth']} | "
                                    f"⬇ Download: {s['download']} | ? {s['warn']} | … {s['pending']}")
