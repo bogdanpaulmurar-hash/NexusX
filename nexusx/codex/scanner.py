@@ -75,12 +75,19 @@ def count_lines(path: Path) -> int:
 _TEXT_BOMS = (b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff")
 
 
+_CONTROL = bytes(b for b in range(32) if b < 9 or b > 13)
+
+
 def is_binary(path: Path, sniff: int = 8192) -> bool:
     try:
         with open(path, "rb") as f:
             head = f.read(sniff)
     except Exception:
         return True
+    return _looks_binary(head)
+
+
+def _looks_binary(head: bytes) -> bool:
     if not head:
         return False
     if head.startswith(_TEXT_BOMS):
@@ -88,8 +95,31 @@ def is_binary(path: Path, sniff: int = 8192) -> bool:
     if b"\x00" in head:
         return True
     # high ratio of control chars → binary
-    ctrl = sum(1 for b in head if b < 9 or (13 < b < 32))
+    ctrl = len(head) - len(head.translate(None, _CONTROL))
     return ctrl / len(head) > 0.30
+
+
+def _inspect(path: Path, with_md5: bool, with_lines: bool):
+    """is_binary + count_lines + md5_file in one pass over the file (one open instead of three)."""
+    try:
+        with open(path, "rb") as f:
+            chunk = f.read(1 << 16)
+            binary = _looks_binary(chunk[:8192])
+            want_lines = with_lines and not binary
+            h = hashlib.md5() if with_md5 else None
+            n, last = 0, b""
+            while chunk and (h or want_lines):
+                if h:
+                    h.update(chunk)
+                if want_lines:
+                    n += chunk.count(b"\n")
+                    last = chunk
+                chunk = f.read(1 << 16)
+    except Exception:
+        return True, None, "N/A" if with_md5 else None
+    if last and not last.endswith(b"\n"):
+        n += 1
+    return binary, n if want_lines else None, h.hexdigest() if h else None
 
 
 def read_text(path: Path) -> str:
@@ -198,11 +228,7 @@ def enrich(files: Iterable[Path], root: Path, with_md5: bool = True, with_lines:
         info = FileInfo(path=fp, rel=rel, ext=fp.suffix.lower() or fp.name.lower(), size=size)
         if stop and stop():
             return info
-        info.binary = is_binary(fp)
-        if with_lines and not info.binary:
-            info.lines = count_lines(fp)
-        if with_md5:
-            info.md5 = md5_file(fp)
+        info.binary, info.lines, info.md5 = _inspect(fp, with_md5, with_lines)
         return info
 
     files = list(files)
