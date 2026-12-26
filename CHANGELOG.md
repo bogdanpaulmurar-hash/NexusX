@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-12-26 — Link Checker
+- O singură cerere pentru fiecare pagină, oricâte ancore (`#secțiune`) trimit la ea; duplicatele nu mai ocupă firele de lucru.
+- Corectat: verificarea se bloca dacă același link invalid (fără `https://`) apărea de două ori.
+- Corectat: o adresă terminată în `#` nu mai e raportată ca redirecționare.
+
 ## 1.3.0 — 2026-12-26 — aspect
 - Temă plată: fără chenare albe, taburi, tabele și bare de derulare în culorile temei.
 - Corectat: listele derulante aveau text alb pe fond deschis în temele întunecate.

@@ -268,6 +268,15 @@ class CheckerTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.srv.shutdown()
 
+    def test_repeated_invalid_link_and_shared_page(self):
+        urls = ["docs/page", "docs/page", self.base + "/ok#sec", self.base + "/ok#missing", self.base + "/ok"]
+        recs = [LinkRecord(file="t", path="t", location="l", url=u) for u in urls]
+        worker = threading.Thread(target=checker.check_many, args=(recs,), kwargs={"timeout": 5}, daemon=True)
+        worker.start()
+        worker.join(20)
+        self.assertFalse(worker.is_alive(), "link check hangs")
+        self.assertEqual([r.status for r in recs], ["Broken", "Broken", "OK", "Anchor missing", "OK"])
+
     def test_statuses(self):
         cases = {"/ok": "OK", "/soft404": "Page error", "/long-forbidden": "OK", "/login": "Authentication required",
                  "/dl": "OK (Download)", "/forbidden": "Access denied", "/nothere": "Broken",

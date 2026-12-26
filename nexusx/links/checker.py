@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """
 HTTP verification (ULaE v2.0 http_probe), improved:
-  • parallel checking with a thread pool + per-URL cache (same URL in 30 docs → 1 request)
+  • parallel checking with a thread pool; one request per page, however many documents or
+    #anchors point at it
   • retries with back-off for timeouts / 429 / 5xx
   • redirect chain + response time + content type recorded
   • login-redirect detection (Microsoft Entra / ADFS / OAuth) → "Authentication required"
@@ -19,7 +20,6 @@ import os
 import re
 import socket
 import ssl
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -145,8 +145,26 @@ def _check_local(rec: LinkRecord) -> LinkRecord:
     return rec
 
 
-def http_probe(rec: LinkRecord, timeout: int = 20, retries: int = 1, check_fragment: bool = True) -> LinkRecord:
-    """Fast HTTP probe. Same signature as ULaE (extra kwargs optional)."""
+def _page_verdict(rec: LinkRecord, anchor_text: Optional[str], final: str, req_url: str) -> None:
+    """Status of a page that loaded fine: missing anchor, redirect or OK."""
+    frag = urlparse(rec.url.strip()).fragment
+    if anchor_text is not None and frag and \
+            not re.search(r"""(?:id|name)\s*=\s*["']%s["']""" % re.escape(unquote(frag)), anchor_text):
+        rec.status = "Anchor missing"
+        rec.error = f"Page loads but anchor #{frag} was not found"
+    elif final.split("#")[0].rstrip("/") != req_url.rstrip("/"):
+        rec.status = "Redirect with content"
+        rec.error = ""
+    else:
+        rec.status = "OK"
+        rec.error = ""
+
+
+def http_probe(rec: LinkRecord, timeout: int = 20, retries: int = 1, check_fragment: bool = True,
+               page: Optional[Dict] = None) -> LinkRecord:
+    """Fast HTTP probe. Same signature as ULaE (extra kwargs optional).
+
+    `page`, when given, receives what is needed to judge other #anchors of the same page."""
     rec.checked_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     target = rec.url.strip()
     low = target.lower()
@@ -172,17 +190,21 @@ def http_probe(rec: LinkRecord, timeout: int = 20, retries: int = 1, check_fragm
         rec.url = target
 
     frag = urlparse(target).fragment
-    req_url = target.split("#")[0] if frag else target
+    req_url = target.split("#")[0]   # a bare trailing "#" is not a redirect
     attempt = 0
     while True:
         attempt += 1
         redirect = _RecordingRedirect()
         opener = build_opener(redirect, HTTPSHandler(context=_CTX))
-        req = Request(req_url, headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "de-DE,de;q=0.9,en;q=0.8,ro;q=0.7",
-        })
+        try:
+            req = Request(req_url, headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "de-DE,de;q=0.9,en;q=0.8,ro;q=0.7",
+            })
+        except ValueError as e:  # no scheme or otherwise not an address
+            rec.status, rec.error = "Broken", f"Invalid address: {e}"
+            return rec
         t0 = time.perf_counter()
         try:
             with opener.open(req, timeout=timeout) as resp:
@@ -229,17 +251,12 @@ def http_probe(rec: LinkRecord, timeout: int = 20, retries: int = 1, check_fragm
                 elif bad:
                     rec.status = "Page error"
                     rec.error = f"Visible page message: {bad}"
-                elif check_fragment and frag and "html" in ctype.lower() and \
-                        not re.search(r"""(?:id|name)\s*=\s*["']%s["']""" % re.escape(unquote(frag)), text) and \
-                        len(raw) < 256000:
-                    rec.status = "Anchor missing"
-                    rec.error = f"Page loads but anchor #{frag} was not found"
-                elif final.split("#")[0].rstrip("/") != req_url.rstrip("/"):
-                    rec.status = "Redirect with content"
-                    rec.error = ""
                 else:
-                    rec.status = "OK"
-                    rec.error = ""
+                    # anchors can only be checked in HTML that was read completely
+                    anchor_text = text if check_fragment and "html" in ctype.lower() and len(raw) < 256000 else None
+                    if page is not None:
+                        page["verdict"] = (anchor_text, final, req_url)
+                    _page_verdict(rec, anchor_text, final, req_url)
                 return rec
         except HTTPError as e:
             rec.response_ms = int((time.perf_counter() - t0) * 1000)
@@ -291,37 +308,38 @@ def http_probe(rec: LinkRecord, timeout: int = 20, retries: int = 1, check_fragm
             return rec
 
 
-class ProbeCache:
-    """Thread-safe URL → result cache so identical URLs are probed once per run."""
+_RESULT_FIELDS = ("status", "http_code", "final_url", "evidence", "download_status", "download_filename",
+                  "download_size", "error", "response_ms", "content_type", "redirects", "checked_at")
 
-    FIELDS = ("status", "http_code", "final_url", "evidence", "download_status", "download_filename",
-              "download_size", "error", "response_ms", "content_type", "redirects", "checked_at")
 
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._events: Dict[str, threading.Event] = {}
-        self._data: Dict[str, Dict] = {}
-
-    def run(self, rec: LinkRecord, fn: Callable[[LinkRecord], LinkRecord]) -> LinkRecord:
-        key = rec.url.strip()
-        if key.startswith("#"):
-            return fn(rec)
-        with self._lock:
-            ev = self._events.get(key)
-            owner = ev is None
-            if owner:
-                ev = threading.Event()
-                self._events[key] = ev
-        if owner:
-            fn(rec)
-            with self._lock:
-                self._data[key] = {f: getattr(rec, f) for f in self.FIELDS}
-            ev.set()
+def _group_by_page(recs: List[LinkRecord]) -> List[List[LinkRecord]]:
+    """Records that need the same request: same web page (any #anchor) or the same other link."""
+    groups: Dict[object, List[LinkRecord]] = {}
+    for r in recs:
+        url = r.url.strip()
+        low = url.lower()
+        if url.startswith("#"):
+            key: object = id(r)          # inside its own document: never shared
+        elif low.startswith(("http://", "https://", "www.")):
+            key = url.split("#")[0]
         else:
-            ev.wait()
-            for f, v in self._data.get(key, {}).items():
-                setattr(rec, f, list(v) if isinstance(v, list) else v)
-        return rec
+            key = url
+        groups.setdefault(key, []).append(r)
+    return list(groups.values())
+
+
+def _probe_group(group: List[LinkRecord], timeout: int, retries: int, check_fragment: bool) -> List[LinkRecord]:
+    first, page = group[0], {}
+    http_probe(first, timeout=timeout, retries=retries, check_fragment=check_fragment, page=page)
+    for r in group[1:]:
+        if r.url.strip().lower().startswith("www."):
+            r.url = "https://" + r.url.strip()
+        for f in _RESULT_FIELDS:
+            v = getattr(first, f)
+            setattr(r, f, list(v) if isinstance(v, list) else v)
+        if "verdict" in page:
+            _page_verdict(r, *page["verdict"])
+    return group
 
 
 def check_many(records: Iterable[LinkRecord], timeout: int = 20, workers: int = 8, retries: int = 1,
@@ -331,27 +349,25 @@ def check_many(records: Iterable[LinkRecord], timeout: int = 20, workers: int = 
     """Probe many records in parallel. Returns number checked."""
     recs = list(records)
     total = len(recs)
-    cache = ProbeCache()
     done = 0
-    lock = threading.Lock()
 
-    def task(r: LinkRecord) -> LinkRecord:
+    def task(group: List[LinkRecord]) -> List[LinkRecord]:
         if should_stop and should_stop():
-            return r
-        return cache.run(r, lambda x: http_probe(x, timeout=timeout, retries=retries, check_fragment=check_fragment))
+            return group
+        return _probe_group(group, timeout, retries, check_fragment)
 
+    # one task per page: duplicates no longer occupy worker threads while they wait
     with ThreadPoolExecutor(max_workers=max(1, min(int(workers), 32))) as ex:
-        futures = [ex.submit(task, r) for r in recs]
+        futures = [ex.submit(task, g) for g in _group_by_page(recs)]
         for fut in as_completed(futures):
             try:
-                r = fut.result()
+                group = fut.result()
             except Exception:  # noqa: BLE001
                 continue
-            with lock:
+            for r in group:
                 done += 1
-                n = done
-            if on_progress:
-                on_progress(r, n, total)
+                if on_progress:
+                    on_progress(r, done, total)
     return done
 
 

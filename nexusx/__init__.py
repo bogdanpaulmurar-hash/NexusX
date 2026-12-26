@@ -9,7 +9,7 @@ Author: Bogdan Murar
 
 APP_NAME = "NexusX"
 APP_LONG_NAME = "NexusX — Universal Code & Link eXplorer"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 APP_LINEAGE = "UCeX v7.0 + ULaE v2.0"
 APP_ID = "BogdanMurar.NexusX.1"  # Windows AppUserModelID (own taskbar icon)
 AUTHOR = "Bogdan Murar"
