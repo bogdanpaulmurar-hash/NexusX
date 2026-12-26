@@ -43,10 +43,75 @@ _PATTERNS: List[Tuple[str, "re.Pattern[str]", str]] = [
 ]
 
 
+# The "assignment" pattern is very slow when the regex engine tries it at every
+# position. Every match contains one of these words, so we only try it where one
+# of them appears (same result, many times faster).
+_KEYWORDS = re.compile(r"(?i)password|passwd|pwd|secret|token|api[_\-]?key|apikey|access[_\-]?key|"
+                       r"private[_\-]?key|auth[_\-]?key|sas|bearer|credential")
+# same words, case-sensitive on the lower-cased text (much faster than re.I)
+_KEYWORDS_LOW = re.compile(_KEYWORDS.pattern.replace("(?i)", ""))
+_WORD = re.compile(r"[\w.\-]*")
+_WORD_CHAR = re.compile(r"[\w.\-]")
+
+
+def _sub_assignment(pat: "re.Pattern[str]", repl: str, text: str, low: str) -> Tuple[str, int]:
+    """Same result as pat.subn(repl, text) for the "assignment" pattern."""
+    out: List[str] = []
+    copied = 0   # text already written to `out`
+    skip = 0     # positions before this were already tried
+    n = 0
+    # `low` has the same positions as `text`; None when lower() is not safe
+    for hit in (_KEYWORDS_LOW.finditer(low) if low is not None else _KEYWORDS.finditer(text)):
+        start = hit.start()
+        if start < skip:
+            continue
+        while start > copied and _WORD_CHAR.match(text, start - 1):
+            start -= 1
+        if start > copied and text[start - 1] in "\"'":
+            start -= 1
+        m = pat.match(text, start)
+        if m is None:
+            skip = _WORD.match(text, hit.start()).end()
+            continue
+        out.append(text[copied:start])
+        out.append(m.expand(repl))
+        copied = skip = m.end()
+        n += 1
+    if not n:
+        return text, 0
+    out.append(text[copied:])
+    return "".join(out), n
+
+
+# A pattern can only match if the text contains one of its markers (lower case).
+_MARKERS = {
+    "private_key": ("private key-----",),
+    "auth_header": ("authorization",),
+    "conn_pwd": ("password", "pwd", "accountkey", "sharedaccesskey"),
+    "url_creds": ("://",),
+    "aws_key": ("akia",),
+    "github_token": ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"),
+    "slack_token": ("xox",),
+    "openai_like": ("sk-",),
+    "google_api": ("aiza",),
+    "jwt": ("eyj",),
+}
+
+
 def redact(text: str) -> Tuple[str, int]:
     """Return (redacted_text, number_of_replacements)."""
     total = 0
-    for _name, pat, repl in _PATTERNS:
-        text, n = pat.subn(repl, text)
+    low = text.lower()
+    # lower() cannot stand in for re.I on a few non-ASCII letters (ſ, K, İ, ı)
+    exact = any(c in text for c in "\u017f\u212a\u0130\u0131")
+    for name, pat, repl in _PATTERNS:
+        if name == "assignment":
+            # earlier replacements change positions, so lower the current text
+            text, n = _sub_assignment(pat, repl, text, None if exact else text.lower())
+        else:
+            markers = _MARKERS.get(name)
+            if markers and not exact and not any(k in low for k in markers):
+                continue
+            text, n = pat.subn(repl, text)
         total += n
     return text, total

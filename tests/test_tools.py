@@ -108,6 +108,9 @@ class OneNoteTests(unittest.TestCase):
             got = onenote.read_cab(make_cab(files, mszip))
             self.assertEqual(got, files)
 
+    def test_text_next_to_invalid_utf8(self):
+        self.assertIn("Plain utf8 note text here", onenote.extract_text(b"\xe0\x80\x80\nPlain utf8 note text here\x00"))
+
     def test_process_package(self):
         pkg = self.tmp / "Notebook.onepkg"
         pkg.write_bytes(make_cab({"Sectiune 1.one": self._fake_one(), "Open Notebook.onetoc2": b"toc" * 50,

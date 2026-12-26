@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 — 2026-12-26 — performanță
+- Redactarea secretelor este de ~14× mai rapidă (25 MB de cod: 15,3 s → 1,1 s), cu rezultat identic.
+- OneNote: un text nu mai este pierdut când lângă el există octeți UTF-8 invalizi.
+
 ## Nelansat — Link Checker: autentificare SSO / MFA
 - Browserul vizibil așteaptă acum până la 180 s confirmarea MFA de pe alt dispozitiv; înainte renunța după ~20 s.
   Logarea rămâne ca în ULaE v2.0 (profil persistent + 🔑 SSO LOGIN o dată).
