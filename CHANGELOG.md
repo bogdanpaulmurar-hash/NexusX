@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 — 2026-12-26 — aspect
+- Temă plată: fără chenare albe, taburi, tabele și bare de derulare în culorile temei.
+- Corectat: listele derulante aveau text alb pe fond deschis în temele întunecate.
+- Link Checker: totalurile sunt butoane colorate care filtrează tabelul.
+- Barele de butoane trec pe rândul următor în loc să fie tăiate (ex. „Sterge”, „Editeaza”, „Email Link Map”).
+
 ## 1.2.0 — 2026-12-26 — Link Map cu dovezi și limite
 Idei inspirate din [REA](https://github.com/morluto/rea) (MIT); nu s-a preluat cod.
 - Fiecare legătură între proiecte are siguranță (sigur / probabil / de verificat) și dovada (fișier:linie).
