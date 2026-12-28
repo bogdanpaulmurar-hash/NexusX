@@ -24,11 +24,15 @@ from typing import Callable, Dict, List, Optional
 
 from .. import APP_NAME, APP_VERSION
 from ..codex.redact import MASK
+from .page_js import PAGE_MARKDOWN_JS
+from .sanitize import mask_url
 
-EXTRACT_KEYS = ["html", "css", "js", "net", "snap", "cookies", "storage", "console", "dom",
+EXTRACT_KEYS = ["text", "html", "css", "js", "net", "bodies", "snap", "cookies", "storage", "console", "dom",
                 "meta", "links", "forms", "perf", "ws", "script"]
 
 EXTRACT_LABELS = [
+    ("text", "Text pagina (.md)", "Textul lizibil al paginii: titluri, tabele, cod, linkuri"),
+    ("bodies", "Raspunsuri API", "Corpul raspunsurilor XHR/fetch JSON/text (doar modul Browser real; secrete mascate)"),
     ("html", "HTML complet", "Salveaza sursa HTML completa"),
     ("css", "CSS inline+extern", "Extrage toate stilurile CSS"),
     ("js", "JavaScript", "Extrage scripturile JS"),
@@ -117,6 +121,10 @@ class WebRecorder:
 
     def _event(self, evt: Dict):
         evt.setdefault("time", datetime.datetime.now().strftime("%H:%M:%S"))
+        if self.mask_secrets:
+            for k in ("url", "value", "href", "page"):
+                if isinstance(evt.get(k), str) and "://" in evt[k]:
+                    evt[k] = mask_url(evt[k])
         self.events.append(evt)
         if self.on_event:
             self.on_event(evt)
@@ -208,6 +216,7 @@ class WebRecorder:
                     cur = driver.current_url
                     if cur != last_url:
                         last_url = cur
+                        cur = mask_url(cur) if self.mask_secrets else cur
                         self._log(f"Navigare: {cur}")
                         self._event({"type": "navigate", "element": "page", "value": cur, "url": cur})
                     try:
@@ -233,7 +242,9 @@ class WebRecorder:
                                     params = msg.get("params", {})
                                     req = params.get("request") or params.get("response") or {}
                                     if req.get("url"):
-                                        self.har.append({"method": method, "url": req.get("url"),
+                                        url = mask_url(req["url"]) if self.mask_secrets else req["url"]
+                                        self.har.append({"method": req.get("method") or method.replace("Network.", ""),
+                                                         "event": method, "url": url,
                                                          "status": (params.get("response") or {}).get("status"),
                                                          "type": params.get("type", ""), "time": entry.get("timestamp", 0)})
                         except Exception:
@@ -271,8 +282,19 @@ class WebRecorder:
         sd = self.out_dir / f"session_{ts}"
         sd.mkdir(parents=True, exist_ok=True)
         self.session_dir = sd
+        try:
+            final_url = driver.current_url
+        except Exception:
+            final_url = ""
+        if self.mask_secrets:
+            final_url = mask_url(final_url)
         rep = [f"# {APP_NAME} v{APP_VERSION} — Web Analysis Report\n",
-               f"**URL:** {self.url}  \n**Browser:** {self.browser}  \n**Date:** {ts}\n\n---\n"]
+               f"**Start URL:** {mask_url(self.url) if self.mask_secrets else self.url}  \n"
+               f"**Final URL (artefacts below are from this page):** {final_url}  \n"
+               f"**Browser:** {self.browser}  \n**Date:** {ts}\n\n---\n"]
+        docs = [h for h in self.har if h.get("type") == "Document" and h.get("status")]
+        if docs and docs[-1]["status"] >= 400:
+            rep.append(f"\n> ⚠️ The last page answered HTTP {docs[-1]['status']} — the artefacts are probably an error page.\n\n")
 
         def save_json(name, data):
             (sd / name).write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -281,7 +303,13 @@ class WebRecorder:
         for i, key in enumerate(steps, 1):
             self._prog(10 + 80 * i / max(1, len(steps)), f"{key}…")
             try:
-                if key == "html":
+                if key == "text":
+                    txt = self._js(driver, PAGE_MARKDOWN_JS, "") or ""
+                    (sd / "page.md").write_text(f"# {driver.title}\n\nURL: {driver.current_url}\n\n---\n\n{txt}\n", encoding="utf-8")
+                    rep.append(f"## Text\n{len(txt)} caractere — `page.md`\n\n")
+                elif key == "bodies":
+                    continue  # only the live (CDP) engine can read response bodies
+                elif key == "html":
                     (sd / "page_source.html").write_text(driver.page_source, encoding="utf-8")
                     rep.append("## HTML\nSalvat in `page_source.html`\n\n")
                 elif key == "snap":

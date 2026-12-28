@@ -46,6 +46,12 @@ class UISmoke(unittest.TestCase):
                 self.app._after.clear()
             time.sleep(0.05)
 
+    def pump_until(self, cond, timeout=30.0):
+        """Pump the UI until cond() is true (background threads can be slow on synced drives)."""
+        end = time.time() + timeout
+        while time.time() < end and not cond():
+            self.pump(0.25)
+
     def test_build_and_workflows(self):
         app = self.app
         for name in ("tab_code", "tab_manager", "tab_linkmap", "tab_links", "tab_sources", "tab_web", "tab_settings", "tab_log", "tab_about", "tab_splitmerge", "tab_onenote"):
@@ -66,7 +72,7 @@ class UISmoke(unittest.TestCase):
         self.assertNotIn("abcdefgh12345", (self.home / "out" / "NexusX_Export.txt").read_text(encoding="utf-8"))
         # link map + push urls to checker
         app.tab_linkmap.run(projects=[("proj", proj)])
-        self.pump(2)
+        self.pump_until(lambda: app.tab_linkmap.result is not None)
         self.assertIsNotNone(app.tab_linkmap.result)
         app.tab_links.add_from_linkmap(app.tab_linkmap.result)
         self.assertTrue(any(r.url == "https://example.org/a" for r in app.tab_links.records))

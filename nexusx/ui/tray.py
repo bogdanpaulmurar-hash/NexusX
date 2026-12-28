@@ -43,6 +43,60 @@ def set_dpi_awareness() -> None:
                 pass
 
 
+_NATIVE_ICONS: Dict[int, tuple] = {}  # hwnd -> (big, small) HICONs, kept alive for the window's lifetime
+
+
+def set_native_icon(win: tk.Misc) -> bool:
+    """Send WM_SETICON (big + small) with the .ico to the real Win32 frame of a Tk window.
+
+    Tk 9 reports success for iconbitmap/iconphoto but leaves the frame without an icon,
+    so the taskbar showed a blank/generic button. LoadImageW also reads PNG-compressed ICO entries."""
+    if os.name != "nt" or not ICON_ICO.exists():
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.SendMessageW.restype = wintypes.LPARAM
+        win.update_idletasks()
+        hwnd = int(win.wm_frame(), 16) if hasattr(win, "wm_frame") else 0
+        if not hwnd:
+            hwnd = user32.GetAncestor(win.winfo_id(), 2)  # GA_ROOT
+        if hwnd in _NATIVE_ICONS:
+            big, small = _NATIVE_ICONS[hwnd]
+        else:
+            IMAGE_ICON, LR_LOADFROMFILE = 1, 0x10
+            cx_big = max(32, user32.GetSystemMetrics(11) * 2)   # SM_CXICON; taskbar scales down nicely
+            cx_small = max(16, user32.GetSystemMetrics(49))     # SM_CXSMICON
+            big = user32.LoadImageW(None, str(ICON_ICO), IMAGE_ICON, cx_big, cx_big, LR_LOADFROMFILE)
+            small = user32.LoadImageW(None, str(ICON_ICO), IMAGE_ICON, cx_small, cx_small, LR_LOADFROMFILE)
+            if not big and not small:
+                return False
+            _NATIVE_ICONS[hwnd] = (big, small)
+        WM_SETICON = 0x0080
+        if big:
+            user32.SendMessageW(hwnd, WM_SETICON, 1, big)    # ICON_BIG: taskbar, Alt+Tab
+        if small:
+            user32.SendMessageW(hwnd, WM_SETICON, 0, small)  # ICON_SMALL: title bar
+        # class icons too (taskbar fallback), then poke the shell to redraw the button
+        user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+        user32.SetClassLongPtrW.restype = ctypes.c_void_p
+        if big:
+            user32.SetClassLongPtrW(hwnd, -14, big)    # GCLP_HICON
+        if small:
+            user32.SetClassLongPtrW(hwnd, -34, small)  # GCLP_HICONSM
+        try:
+            win.title(win.title())  # SetWindowText → HSHELL_REDRAW: the taskbar re-reads the icon
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
 def apply_window_icon(win: tk.Misc) -> Optional[tk.PhotoImage]:
     """Apply the NexusX icon to a Tk/Toplevel. Returns the PhotoImage (keep a reference!)."""
     photo = None
@@ -57,6 +111,12 @@ def apply_window_icon(win: tk.Misc) -> Optional[tk.PhotoImage]:
             win.iconphoto(True, photo)  # type: ignore[attr-defined]
     except Exception:
         photo = None
+    if os.name == "nt":
+        set_native_icon(win)
+        try:  # once more after the window is mapped (Tk may recreate the frame on first show)
+            win.after(300, lambda: set_native_icon(win))
+        except Exception:
+            pass
     return photo
 
 

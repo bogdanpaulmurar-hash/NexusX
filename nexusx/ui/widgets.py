@@ -36,6 +36,92 @@ def reveal(path) -> None:
         open_path(p if p.is_dir() else p.parent)
 
 
+def _win_clipboard_text() -> Optional[str]:
+    """Read CF_UNICODETEXT straight from the Windows clipboard.
+
+    Tk keeps its own copy of the clipboard after the app copied something and can paste that
+    stale value instead of what another program copied last; reading Windows directly avoids it."""
+    import ctypes
+    import time
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.GetClipboardData.argtypes = [wintypes.UINT]
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    for _ in range(10):  # another program may hold the clipboard for a moment
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.02)
+    else:
+        return None
+    try:
+        handle = user32.GetClipboardData(13)  # CF_UNICODETEXT
+        if not handle:
+            return None
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return None
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def clipboard_text(widget) -> str:
+    if os.name == "nt":
+        try:
+            text = _win_clipboard_text()
+            if text is not None:
+                return text
+        except Exception:
+            pass
+    try:
+        return widget.clipboard_get()
+    except Exception:
+        return ""
+
+
+PLACEHOLDERS = ("https://", "http://")
+
+
+def install_paste(widget) -> None:
+    """Paste the current system clipboard; replaces the selection and a bare ``https://`` prefix."""
+    def on_paste(_e=None):
+        text = clipboard_text(widget)
+        if not text:
+            return "break"
+        try:
+            if isinstance(widget, tk.Text):
+                try:
+                    widget.delete("sel.first", "sel.last")
+                except tk.TclError:
+                    pass
+                if widget.get("1.0", "end-1c").strip() in PLACEHOLDERS and text.strip().lower().startswith(PLACEHOLDERS):
+                    widget.delete("1.0", "end")
+                widget.insert("insert", text.replace("\r\n", "\n"))
+                widget.see("insert")
+            else:
+                text = " ".join(text.split()) if "\n" in text.strip() else text.strip()
+                try:
+                    widget.delete("sel.first", "sel.last")
+                except tk.TclError:
+                    pass
+                if widget.get().strip() in PLACEHOLDERS and text.lower().startswith(PLACEHOLDERS):
+                    widget.delete(0, "end")
+                widget.insert("insert", text)
+        except tk.TclError:
+            pass
+        return "break"
+
+    widget.bind("<<Paste>>", on_paste)
+
+
 class UI:
     """Mixin-like helper bound to a theme dict."""
 
@@ -47,8 +133,10 @@ class UI:
 
     def entry(self, parent, var, width=40, **kw) -> tk.Entry:
         T = self.T
-        return tk.Entry(parent, textvariable=var, width=width, bg=T["BG3"], fg=T["TEXT1"],
-                        insertbackground=T["TEXT1"], relief="flat", font=("Segoe UI", 9), **kw)
+        e = tk.Entry(parent, textvariable=var, width=width, bg=T["BG3"], fg=T["TEXT1"],
+                     insertbackground=T["TEXT1"], relief="flat", font=("Segoe UI", 9), **kw)
+        install_paste(e)
+        return e
 
     def btn(self, parent, text, cmd=None, fg=None, bg=None, bold=True, padx=12, pady=5, primary=False,
             danger=False, **kw) -> tk.Button:

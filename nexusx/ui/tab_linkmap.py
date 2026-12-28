@@ -117,11 +117,11 @@ class LinkMapTab:
         self.running = True
         self.app.set_status(f"Link Map: analiza {len(projects)} proiecte…", 0)
         redact = self.app.tab_code.redact.get()
+        out_dir = self.app.ensure_report_dir()  # Tk variables may only be read on the Tk thread
 
         def work():
             res = linkmap.analyse(projects, redact_secrets=redact,
                                   progress=lambda m: (self.app.call(self.app.log, m), self.app.call(self.app.set_status, m)))
-            out_dir = self.app.ensure_report_dir()
             saved = linkmap.save_all(res, out_dir)
             self.app.call(self._done, res, saved)
         self.app.run_bg(work, name="linkmap")

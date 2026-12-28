@@ -42,9 +42,24 @@ Export Manager-ul UCeX (`ucex_v6_config.json`), catalogul de surse ULaE și sesi
 | 📂 **Surse SharePoint** | Catalog Excel/JSON de documente SharePoint + fișierul local OneDrive, trimitere în Link Checker | ULaE |
 | ✂ **Split & Merge** | Împarte orice fișier în părți egale sau de dimensiune fixă (KB/MB/GB) cu antet „FISIER MAMA / PARTE / URMĂTOAREA” pentru text; combină părți/fișiere în ordinea aleasă, cu ștergerea marcajelor, verificare SHA-256 și detectarea părților lipsă | UCeX v7 |
 | 📓 **OneNote** | Extrage pachete `.onepkg` (cititor CAB intern → ZIP → cabarchive → expand.exe → 7-Zip) sau secțiuni `.one`: text UTF-16/UTF-8, imagini (și cele lipite în notițe), atașamente, Markdown combinat, raport; „Text extras → Code Export” | UCeX v7 |
-| 🌐 **Web Recorder** | Înregistrare sesiune Selenium (HTML, CSS, JS, rețea, cookies, storage, consolă, DOM, formulare, performanță, WebSocket, screenshot, raport master, ZIP, script replay) | UCeX |
+| 🌐 **Web Recorder** | **Browser real** (Chrome/Edge, recomandat): mai multe linkuri deodată, alegi file deja deschise, filele noi deschise de click-uri sunt urmărite; per pagină text lizibil (`page.md`), HTML, linkuri, screenshot, status HTTP; răspunsurile API (JSON) salvate cu secretele mascate. **Selenium** (clasic): HTML, CSS, JS, rețea, cookies, storage, consolă, DOM, formulare, performanță, WebSocket, screenshot, script replay | UCeX |
 | ⚙ **Setări** | Temă (Petrol / Dark / Light), taburi vizibile, filtru extensii, email, tray, dependențe, scurtătură | UCeX + nou |
 | 📋 **Log** | Log live filtrabil, export | UCeX |
+
+### Web Recorder — Browser real
+1. **🚀 Pornește browserul NexusX** deschide Chrome/Edge cu profil propriu (`~/.nexusx/browser_chrome`) și port de
+   depanare local (127.0.0.1). Te loghezi o dată; sesiunea rămâne pentru data viitoare. Chrome nu permite atașarea
+   la profilul tău obișnuit, de aceea profilul e separat. Un Chrome/Edge pornit de tine cu
+   `--remote-debugging-port=9222…9229` e detectat și el.
+2. **🔍 Detectează filele deschise** → bifezi filele de înregistrat și/sau scrii linkuri (unul pe linie; fiecare se
+   deschide într-o filă nouă).
+3. **▶ START** → navighezi, dai click-uri; filele noi sunt documentate automat. **📸 Snapshot acum** pentru conținut
+   încărcat târziu. **⏹ STOP** doar deconectează NexusX; browserul rămâne deschis.
+
+Sesiunea (`session_<data>/`): `web_analysis_report.md` (pagini, status HTTP, răspunsuri API, interacțiuni),
+`ALL_PAGES_TEXT.md` (textul tuturor paginilor), `pages/NN_tabX_…/` (page.md, page_source.html, links, meta, forms,
+DOM, screenshot, storage/cookies mascate), `network/network_log.json` + `network/bodies/`, `events.json`, ZIP.
+Mascarea secretelor e o protecție de bază, pe reguli; verifică exportul înainte să-l trimiți mai departe.
 
 ### Butonul de email
 Configurare în **Setări → Email**:
@@ -107,11 +122,11 @@ nexusx/
   codex/      scanner, exporter (split), summary, redact, linkmap, constants
   tools/      splitmerge, onenote (din UCeX v7)
   links/      models, extractor, checker, browser (Playwright), crawler, reporter, sources
-  web/        recorder (Selenium)
+  web/        live_recorder (Chrome/Edge prin CDP), cdp_browser, page_js, sanitize, recorder (Selenium)
   ui/         app, tab_*, theme, widgets, tray
   mailer.py   Outlook / SMTP / .eml
 assets/       nexusx.ico/.png (generat de tools/make_icon.py)
-tests/        test_engine.py, test_tools.py, test_ui_smoke.py (GUI headless)
+tests/        test_engine.py, test_tools.py, test_web.py, test_ui_smoke.py (GUI headless)
 ```
 
 Teste: `python -m unittest discover -s tests -v`

@@ -199,10 +199,13 @@ class SplitMergeTab:
         self.running = True
         self.prog.set(0)
 
+        # Tk variables may only be read on the Tk thread
+        unit, mode, headers = self.split_unit.get(), self.split_mode.get(), self.headers.get()
+
         def work():
             try:
-                res = splitmerge.split_file(src, out, size_val, self.split_unit.get(), self.split_mode.get(),
-                                            headers=self.headers.get(), progress=self._progress, log=self.tlog)
+                res = splitmerge.split_file(src, out, size_val, unit, mode,
+                                            headers=headers, progress=self._progress, log=self.tlog)
                 self.last_dir = out
                 self.app.call(self.status.set, f"Split finalizat: {len(res.parts)} parti in {out}")
                 self.app.call(self.app.notify, "Split", f"{len(res.parts)} parti create")

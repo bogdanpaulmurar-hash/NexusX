@@ -332,6 +332,15 @@ class LinksTab:
             self.app.call(self._end, "Oprit de utilizator" if self.stop_requested else "Scan HTTP finalizat")
         self.app.run_bg(work, name="scan-http")
 
+    def _limits(self):
+        """(timeout, workers) read on the Tk thread — worker threads must not touch Tk variables."""
+        def num(var, default):
+            try:
+                return int(var.get())
+            except (ValueError, tk.TclError):
+                return default
+        return num(self.timeout, 20), num(self.workers, 8)
+
     def recheck_problems(self) -> None:
         bad = [r for r in self.records if status_group(r.status) in ("broken", "warn", "pending") and not r.url.startswith("#")]
         if not bad:
@@ -339,9 +348,10 @@ class LinksTab:
             return
         if not self._begin(f"Re-verificare {len(bad)} linkuri…"):
             return
+        timeout, workers = self._limits()
 
         def work():
-            check_many(bad, timeout=int(self.timeout.get()), workers=int(self.workers.get()), retries=2,
+            check_many(bad, timeout=timeout, workers=workers, retries=2,
                        on_progress=self._progress, should_stop=lambda: self.stop_requested)
             self.app.call(self._end, "Re-verificare finalizata")
         self.app.run_bg(work, name="recheck")
@@ -365,9 +375,10 @@ class LinksTab:
         headless = self.headless.get()
         if not self._begin(f"Verificare in browser ({'headless' if headless else 'vizibil'}) — {len(targets)} linkuri…"):
             return
+        timeout = self._limits()[0]
 
         def work():
-            self.engine.verify_batch(targets, timeout_sec=int(self.timeout.get()), headless=headless,
+            self.engine.verify_batch(targets, timeout_sec=timeout, headless=headless,
                                      on_log=lambda m: self.app.call(self.app.log, m), on_progress=self._progress,
                                      should_stop=lambda: self.stop_requested)
             self.app.call(self._end, "Verificare browser oprita" if self.stop_requested else "Verificare browser finalizata")
@@ -406,9 +417,10 @@ class LinksTab:
         r = self._manual_record()
         if not r:
             return
+        timeout = self._limits()[0]
 
         def work():
-            http_probe(r, timeout=int(self.timeout.get()))
+            http_probe(r, timeout=timeout)
             self.app.call(self.update_row, r)
             self.app.call(self.app.log, f"[PROBE] {r.status} | {r.url} | {r.evidence or r.error}")
         self.app.run_bg(work, name="probe")
@@ -420,10 +432,11 @@ class LinksTab:
 
     def _single_browser(self, r: LinkRecord, headless: bool) -> None:
         self._save_prefs()
+        timeout, keep = self._limits()[0], self.keep_browser.get()
 
         def work():
-            self.engine.verify_single(r, timeout_sec=int(self.timeout.get()), headless=headless,
-                                      keep_browser=self.keep_browser.get(), on_log=lambda m: self.app.call(self.app.log, m))
+            self.engine.verify_single(r, timeout_sec=timeout, headless=headless,
+                                      keep_browser=keep, on_log=lambda m: self.app.call(self.app.log, m))
             self.app.call(self.update_row, r)
         self.app.run_bg(work, name="browser-single")
 
@@ -435,17 +448,19 @@ class LinksTab:
         if not self._begin(f"Extrag linkurile din {u}…"):
             return
         engine = self.engine if playwright_available() else None
+        timeout, workers = self._limits()
+        same_domain, depth = self.same_domain.get(), int(self.crawl_depth.get())
 
         def work():
-            recs = expand_page(u, timeout=int(self.timeout.get()), same_domain=self.same_domain.get(),
-                               max_links=int(self.app.cfg.get("crawl_max_links", 300)), depth=int(self.crawl_depth.get()),
+            recs = expand_page(u, timeout=timeout, same_domain=same_domain,
+                               max_links=int(self.app.cfg.get("crawl_max_links", 300)), depth=depth,
                                browser=engine, on_log=lambda m: self.app.call(self.app.log, m),
                                should_stop=lambda: self.stop_requested)
             done = threading.Event()
             self.app.call(lambda: (self.add_records(recs, f"pagina {u}"), done.set()))
             done.wait()
             if recs and not self.stop_requested:
-                check_many(recs, timeout=int(self.timeout.get()), workers=int(self.workers.get()),
+                check_many(recs, timeout=timeout, workers=workers,
                            on_progress=self._progress, should_stop=lambda: self.stop_requested)
             self.app.call(self._end, f"Pagina expandata: {len(recs)} linkuri verificate")
         self.app.run_bg(work, name="crawl")
@@ -516,9 +531,10 @@ class LinksTab:
     def _recheck(self, recs: List[LinkRecord]) -> None:
         if not self._begin(f"Re-verificare {len(recs)}…"):
             return
+        timeout, workers = self._limits()
 
         def work():
-            check_many(recs, timeout=int(self.timeout.get()), workers=int(self.workers.get()), on_progress=self._progress,
+            check_many(recs, timeout=timeout, workers=workers, on_progress=self._progress,
                        should_stop=lambda: self.stop_requested)
             self.app.call(self._end, "Re-verificare selectie finalizata")
         self.app.run_bg(work)

@@ -20,6 +20,7 @@ Succesorul unificat al UCeX v7 (export de cod și pagini web, Split & Merge, One
 - `codex/` — exportul de cod: `scanner`, `exporter`, `linkmap` (legăturile dintre tool-uri), `redact` (ascunde date sensibile), `summary`
 - `links/` — verificarea linkurilor: `extractor`, `crawler`, `checker`, `browser` (Playwright/SSO), `reporter`, `sources`
 - `tools/` — `splitmerge.py`, `onenote.py` (aduse din UCeX v7)
+- `web/` — `live_recorder` (Chrome/Edge real prin CDP, multi-tab), `cdp_browser` (pornire/detectare file), `page_js`, `sanitize` (mascare URL/răspunsuri), `recorder` (Selenium)
 - `ui/` — un tab per funcție (`tab_code`, `tab_web`, `tab_links`, `tab_linkmap`, `tab_tools`, `tab_settings`), `tray.py`, `theme.py`
 - `mailer.py` (SMTP / Outlook, parola în keyring), `config.py`, `paths.py`, `logbus.py`
 - `SOURCES.md` — de unde vine fiecare funcție din UCeX/ULaE
