@@ -14,7 +14,8 @@ from ..config import ConfigManager
 from ..logbus import get_logger, log_queue, tag_for
 from ..paths import ICON_PNG, default_report_dir
 from .theme import THEMES, apply_styles
-from .tray import TrayController, apply_window_icon, set_app_user_model_id, set_dpi_awareness, tray_available
+from .tray import (TrayController, apply_window_icon, set_app_user_model_id, set_dpi_awareness, set_native_icon,
+                   tray_available)
 from .widgets import UI, ask_text, open_path
 
 
@@ -210,9 +211,10 @@ class NexusXApp(tk.Tk):
         cfg = self.cfg.email()
         self.set_status("✉ Pregatire email…")
         self.log(f"[EMAIL] {subject} — {len(attachments)} atasamente, metoda: {cfg.get('method')}")
+        report_dir = self.ensure_report_dir()  # read the Tk variable on the Tk thread
 
         def work():
-            ok, msg = mailer.send_email(subject, html_body, attachments, cfg, self.ensure_report_dir(),
+            ok, msg = mailer.send_email(subject, html_body, attachments, cfg, report_dir,
                                         ask_password=self.ask_password)
             self.call(self.log, ("✅ " if ok else "❌ ") + msg, "ok" if ok else "error")
             self.call(self.set_status, msg)
@@ -262,6 +264,7 @@ class NexusXApp(tk.Tk):
 
     def show_window(self) -> None:
         self.deiconify()
+        set_native_icon(self)
         self.state("normal")
         self.lift()
         try:

@@ -452,10 +452,11 @@ class CodeTab:
             out_dir = Path(self.out_dir.get() or default_desktop())
             out = out_dir / f"FolderSummary_{root.name}_{datetime.datetime.now():%Y%m%d_%H%M%S}{fmt_var.get()}"
             values = {k: v.get() for k, v in opts.items()}
+            fmt, redact = fmt_var.get(), self.redact.get()  # read Tk variables on the Tk thread
             self.app.set_status("Generare rezumat…")
 
             def work():
-                p = build_summary(root, out, fmt_var.get(), values, redact_secrets=self.redact.get(),
+                p = build_summary(root, out, fmt, values, redact_secrets=redact,
                                   log=lambda m: self.app.call(self.app.log, m, "ok"))
                 self.app.call(self._summary_done, p)
             self.app.run_bg(work, name="summary")

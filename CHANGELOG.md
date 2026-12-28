@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.4.0 — 2026-12-28 — Web Recorder: browser real, mai multe file
+- Motor nou „Browser real”: Chrome/Edge pornit de NexusX (profil propriu, sesiune păstrată, port de depanare doar local),
+  pentru pagini care nu se deschid în browserul de automatizare.
+- Lista filelor deschise: alegi ce file se înregistrează; mai multe linkuri deodată, fiecare în fila lui;
+  filele noi deschise de click-uri sau popup-uri sunt documentate automat.
+- Snapshot pentru fiecare pagină vizitată (nu doar ultima): text lizibil `page.md` (titluri, tabele, cod, linkuri,
+  conținutul din iframe-uri), HTML, linkuri, screenshot, status HTTP; `ALL_PAGES_TEXT.md` le adună pe toate.
+- Rețea: o intrare pe request cu metoda HTTP reală și statusul; corpul răspunsurilor API (JSON/text) salvat cu
+  cheile secrete mascate.
+- Corectat: codurile OAuth (`code`, `state`, tokenuri) apăreau în clar în network log, evenimente și raport;
+  acum sunt mascate peste tot (și în motorul Selenium).
+- Corectat: raportul Selenium arăta URL-ul de start, deși artefactele erau de pe ultima pagină; acum arată URL-ul final
+  și avertizează când pagina a răspuns cu 4xx/5xx (ex. 403 după redirecționarea de login).
+- Corectat: lipirea în câmpurile de text putea pune o valoare veche din clipboard; acum se citește clipboard-ul Windows,
+  iar `https://` gol se înlocuiește în loc să se dubleze.
+- Corectat: iconița NexusX lipsea din taskbar cu Python 3.14 (Tk 9 nu mai setează iconița ferestrei); acum se
+  setează direct prin Windows (WM_SETICON).
+- Corectat: mai multe operații în fundal (Link Map, Split, Link Checker, rezumat folder, e-mail) citeau setări din
+  interfață din alt fir; putea da „main thread is not in main loop” sau blocaje. Valorile se citesc acum înainte de start.
+- Teste: `tests/test_web.py` (mascare, lista de file, înregistrare reală cap-coadă cu Chromium și server local);
+  testul UI așteaptă rezultatul Link Map în loc de 2 s fixe.
+  Rezultat: 29 teste, toate OK (`python -m unittest discover -s tests`, Windows, Python 3.14 / Tk 9.0.4).
+
 ## 1.3.1 — 2026-12-26 — Link Checker
 - O singură cerere pentru fiecare pagină, oricâte ancore (`#secțiune`) trimit la ea; duplicatele nu mai ocupă firele de lucru.
 - Corectat: verificarea se bloca dacă același link invalid (fără `https://`) apărea de două ori.
