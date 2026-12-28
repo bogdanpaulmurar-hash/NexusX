@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 — 2026-12-28 — Web Recorder: file deschise târziu
+- Corectat: o filă deschisă chiar înainte de STOP putea lipsi din sesiune; acum e atașată și salvată în snapshot-ul final.
+- Corectat: o filă nouă încă goală (`about:blank`) nu mai pierde snapshot-ul programat; se verifică din nou după o secundă.
+- Teste: 29 OK, de două ori la rând; testul cap-coadă 5/5.
+
 ## 1.4.0 — 2026-12-28 — Web Recorder: browser real, mai multe file
 - Motor nou „Browser real”: Chrome/Edge pornit de NexusX (profil propriu, sesiune păstrată, port de depanare doar local),
   pentru pagini care nu se deschid în browserul de automatizare.
