@@ -274,6 +274,8 @@ class LiveRecorder:
         except Exception:
             return
         if url.startswith(("about:blank", "chrome://", "edge://", "devtools://")) and not final:
+            if url.startswith("about:blank") and not tab.due:
+                tab.due = [time.time() + 1.0]  # a new tab that has not navigated yet: look again shortly
             return
         text = self._eval(page, J.PAGE_MARKDOWN_JS, "") or ""
         frames_md = []
@@ -400,6 +402,15 @@ class LiveRecorder:
                     t.closed = True
         time.sleep(ms / 1000.0)
 
+    def _attach_new_pages(self) -> int:
+        n = 0
+        while self._new_pages:
+            np_ = self._new_pages.pop(0)
+            if not any(t.page is np_ for t in self._tabs):
+                self._attach(np_, "new tab")
+                n += 1
+        return n
+
     def _run(self) -> None:
         try:
             from playwright.sync_api import sync_playwright
@@ -454,10 +465,7 @@ class LiveRecorder:
                 self._log("Inregistrare activa — navigheaza; filele noi sunt urmarite automat.", "ok")
                 while self.running and not self._disconnected:
                     self._pump(300)
-                    while self._new_pages:
-                        np_ = self._new_pages.pop(0)
-                        if not any(t.page is np_ for t in self._tabs):
-                            self._attach(np_, "new tab")
+                    self._attach_new_pages()
                     self._process_responses()
                     if self.paused:
                         continue
@@ -473,6 +481,8 @@ class LiveRecorder:
                     self._snap_now = False
                 self._prog(10, "Snapshot final…")
                 if not self._disconnected:
+                    if self._attach_new_pages():  # tabs that appeared right before STOP
+                        self._pump(1500)
                     self._process_responses()
                     for t in self._tabs:
                         self._drain_events(t)
